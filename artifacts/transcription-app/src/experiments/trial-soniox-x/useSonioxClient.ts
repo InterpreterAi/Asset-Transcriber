@@ -196,7 +196,7 @@ export default function useSonioxClient({
     });
   }, [context, languageHints, languageHintsStrict, onFinished, onStarted, scheduleTokenFlush, translationConfig, wipeTokens]);
 
-  const stopTranscription = useCallback((opts?: { preserveTokens?: boolean }) => {
+  const stopTranscription = useCallback((opts?: { preserveTokens?: boolean; immediate?: boolean }) => {
     // Match Chuck v2: wipe the transcript as soon as Stop is pressed — not on the
     // next Start. Reject any late SDK partials that arrive while stop() drains.
     // Admin inactivity / max-session auto-stop may preserveTokens so the transcript stays.
@@ -204,11 +204,16 @@ export default function useSonioxClient({
     userStopRef.current = true;
     if (!opts?.preserveTokens) wipeTokens();
     const client = sonioxClient.current;
+    // Manual Stop must not wait for Soniox `finished`. stop() sits in
+    // FinishingProcessing, which still counts as recording, so the button
+    // stays on Stop until the page is reloaded.
+    if (opts?.immediate) {
+      client?.cancel();
+      return;
+    }
     const ws = client?._websocket;
     const socketDead =
       ws == null || ws.readyState === WebSocket.CLOSING || ws.readyState === WebSocket.CLOSED;
-    // stop() does nothing once it is already finishing, so a closed socket
-    // leaves the button on Stop and no words come in. cancel() releases it.
     if (client && (client.state === "FinishingProcessing" || (isActiveState(client.state) && socketDead))) {
       client.cancel();
     } else {

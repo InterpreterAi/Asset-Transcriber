@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   captureTabAudio,
+  ENTIRE_SCREEN_TAB_AUDIO_MESSAGE,
   isFirefoxBrowser,
   isGetDisplayMediaCancel,
   tabAudioMissingTrackMessage,
@@ -96,5 +97,73 @@ describe("captureTabAudio", () => {
     await expect(captureTabAudio()).rejects.toThrow(/Firefox cannot capture/i);
     expect(getDisplayMedia).toHaveBeenCalledWith({ video: true, audio: true });
     expect(videoStop).toHaveBeenCalled();
+  });
+
+  it("asks Chrome for one browser tab and keeps only the first live audio track", async () => {
+    const extraStop = vi.fn();
+    const first = { kind: "audio", readyState: "live", stop: vi.fn(), addEventListener: vi.fn() };
+    const extra = { kind: "audio", readyState: "live", stop: extraStop, addEventListener: vi.fn() };
+    const video = {
+      kind: "video",
+      readyState: "live",
+      stop: vi.fn(),
+      getSettings: () => ({ displaySurface: "browser" }),
+    };
+    const displayStream = {
+      getAudioTracks: () => [first, extra],
+      getVideoTracks: () => [video],
+      getTracks: () => [first, extra, video],
+    };
+    class FakeMediaStream {
+      constructor(public tracks: unknown[]) {}
+      getAudioTracks() { return this.tracks; }
+      getTracks() { return this.tracks; }
+    }
+    const getDisplayMedia = vi.fn(async () => displayStream);
+    vi.stubGlobal("MediaStream", FakeMediaStream);
+    vi.stubGlobal("navigator", {
+      userAgent: "Mozilla/5.0 Chrome/128.0.0.0 Safari/537.36",
+      mediaDevices: { getDisplayMedia },
+    });
+
+    const captured = await captureTabAudio();
+    const options = getDisplayMedia.mock.calls[0]?.[0] as {
+      monitorTypeSurfaces?: string;
+      selfBrowserSurface?: string;
+      surfaceSwitching?: string;
+      systemAudio?: string;
+      video?: { displaySurface?: string };
+    };
+    expect(options.video?.displaySurface).toBe("browser");
+    expect(options.monitorTypeSurfaces).toBe("exclude");
+    expect(options.selfBrowserSurface).toBe("exclude");
+    expect(options.surfaceSwitching).toBe("exclude");
+    expect(options.systemAudio).toBe("exclude");
+    expect(extraStop).toHaveBeenCalled();
+    expect(captured.audioStream.getAudioTracks()).toEqual([first]);
+  });
+
+  it("stops an entire-screen share and tells her to pick one call tab", async () => {
+    const stops = [vi.fn(), vi.fn()];
+    const video = {
+      kind: "video",
+      readyState: "live",
+      stop: stops[0],
+      getSettings: () => ({ displaySurface: "monitor" }),
+    };
+    const audio = { kind: "audio", readyState: "live", stop: stops[1] };
+    const displayStream = {
+      getAudioTracks: () => [audio],
+      getVideoTracks: () => [video],
+      getTracks: () => [video, audio],
+    };
+    vi.stubGlobal("navigator", {
+      userAgent: "Mozilla/5.0 Chrome/128.0.0.0 Safari/537.36",
+      mediaDevices: { getDisplayMedia: vi.fn(async () => displayStream) },
+    });
+
+    await expect(captureTabAudio()).rejects.toThrow(ENTIRE_SCREEN_TAB_AUDIO_MESSAGE);
+    expect(stops[0]).toHaveBeenCalled();
+    expect(stops[1]).toHaveBeenCalled();
   });
 });

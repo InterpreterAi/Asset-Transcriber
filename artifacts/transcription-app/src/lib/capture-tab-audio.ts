@@ -30,7 +30,21 @@ export function tabAudioMissingTrackMessage(userAgent?: string): string {
   return "No tab audio was captured. Choose a browser tab (not a window) and enable sharing audio, then try again.";
 }
 
-const CHROME_TAB_OPTIONS: DisplayMediaStreamOptions = {
+export const ENTIRE_SCREEN_TAB_AUDIO_MESSAGE =
+  "Share one call tab, not your entire screen. Choose the browser tab with the call and turn on Share tab audio.";
+
+type ChromeDisplayMediaOptions = DisplayMediaStreamOptions & {
+  /** Hide “Entire screen” in Chrome’s picker. */
+  monitorTypeSurfaces?: "include" | "exclude";
+  /** Do not offer this InterpreterAI tab. */
+  selfBrowserSurface?: "include" | "exclude";
+  /** Do not let the user switch the shared surface after it starts. */
+  surfaceSwitching?: "include" | "exclude";
+  /** Do not offer system audio. */
+  systemAudio?: "include" | "exclude";
+};
+
+const CHROME_TAB_OPTIONS: ChromeDisplayMediaOptions = {
   video: {
     displaySurface: "browser",
   } as MediaTrackConstraints,
@@ -40,6 +54,10 @@ const CHROME_TAB_OPTIONS: DisplayMediaStreamOptions = {
     autoGainControl: false,
     suppressLocalAudioPlayback: false,
   } as MediaTrackConstraints,
+  monitorTypeSurfaces: "exclude",
+  selfBrowserSurface: "exclude",
+  surfaceSwitching: "exclude",
+  systemAudio: "exclude",
 };
 
 const BASIC_TAB_OPTIONS: DisplayMediaStreamOptions = {
@@ -79,18 +97,33 @@ async function requestDisplayStream(): Promise<MediaStream> {
   }
 }
 
+function displaySurfaceOf(track: MediaStreamTrack): string | undefined {
+  const settings = track.getSettings?.();
+  const surface = settings && "displaySurface" in settings ? settings.displaySurface : undefined;
+  return typeof surface === "string" ? surface : undefined;
+}
+
 export async function captureTabAudio(): Promise<TabAudioCapture> {
   const displayStream = await requestDisplayStream();
-  const audioTracks = displayStream.getAudioTracks().filter((t) => t.readyState === "live");
-  if (audioTracks.length === 0) {
+  const videoTrack = displayStream.getVideoTracks()[0];
+  if (videoTrack && displaySurfaceOf(videoTrack) === "monitor") {
+    displayStream.getTracks().forEach((t) => t.stop());
+    throw new Error(ENTIRE_SCREEN_TAB_AUDIO_MESSAGE);
+  }
+
+  const liveAudio = displayStream.getAudioTracks().filter((t) => t.readyState === "live");
+  if (liveAudio.length === 0) {
     displayStream.getTracks().forEach((t) => t.stop());
     throw new Error(tabAudioMissingTrackMessage());
   }
+  // One live track. Extra copies compete with the call tab.
+  const [audioTrack, ...extraAudio] = liveAudio;
+  extraAudio.forEach((t) => t.stop());
 
   // Keep the video track running. Stopping it on Firefox (and some Chrome
   // builds) also ends the audio track, so Start appears to capture nothing.
   const releaseVideo = keepDisplayVideoAlive(displayStream);
-  const audioStream = new MediaStream(audioTracks);
+  const audioStream = new MediaStream([audioTrack!]);
 
   const stop = () => {
     releaseVideo();

@@ -85,6 +85,18 @@ const MORSY_FONT_PX_OPTIONS = [12, 14, 16, 18, 20, 22, 24] as const;
 type FontPx = (typeof MORSY_FONT_PX_OPTIONS)[number];
 const MORSY_WS_FONT_LS = "interpreterai_morsy_ws_font_px";
 const MORSY_NOTES_FONT_LS = "interpreterai_morsy_notes_font_px";
+const SONIOX_X_INPUT_STORAGE_KEY = "interpreterai-soniox-x-input";
+
+function readSonioxInputMode(): "mic" | "tab" {
+  if (typeof window === "undefined") return "tab";
+  try {
+    const stored = localStorage.getItem(SONIOX_X_INPUT_STORAGE_KEY);
+    if (stored === "mic" || stored === "tab") return stored;
+  } catch {
+    /* private mode */
+  }
+  return "tab";
+}
 type WorkspacePanel = "profile" | "mic" | "glossary" | "support" | "referrals";
 /** Same as Chuck / chunk-v2 `use-transcription.ts`. */
 const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000;
@@ -435,14 +447,17 @@ export default function TrialSonioxXWorkspace() {
   const logoutMut = useLogout();
   const startSessionMut = useStartSession();
   const getTokenMut = useGetTranscriptionToken();
-  const { devices, loading: devicesLoading, error: devicesError, refresh: refreshDevices } = useAudioDevices();
+  const [inputMode, setInputMode] = useState<"mic" | "tab">(readSonioxInputMode);
+  const { devices, loading: devicesLoading, error: devicesError, refresh: refreshDevices } = useAudioDevices({
+    probeMic: inputMode === "mic",
+  });
 
   const [langA, setLangA] = useState("en");
   const [langB, setLangB] = useState("ar");
   const [selectedDeviceId, setSelectedDeviceId] = useState("");
-  const [inputMode, setInputMode] = useState<"mic" | "tab">("mic");
-  const [tabStream, setTabStream] = useState<MediaStream | null>(null);
+  const [pickingTab, setPickingTab] = useState(false);
   const tabCaptureStopRef = useRef<(() => void) | null>(null);
+  const tabDisplayStreamRef = useRef<MediaStream | null>(null);
   const [sessionError, setSessionError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [clearedForPrivacy, setClearedForPrivacy] = useState(false);
@@ -486,6 +501,10 @@ export default function TrialSonioxXWorkspace() {
   const heartbeatRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const startTimeRef = useRef<number | null>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
+  const tabShareEpochRef = useRef(0);
+  const startingRef = useRef(false);
+  /** True while Start is cancelling a stuck socket. That Canceled state must not tear down the new call. */
+  const expectCancelRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const tailPinnedRef = useRef(true);
   const stopLiveRef = useRef<(opts?: { reason?: "manual" | "inactivity" | "max_session" }) => Promise<void>>(
@@ -751,54 +770,78 @@ export default function TrialSonioxXWorkspace() {
     micStreamRef.current = null;
   }, []);
 
+  const releaseTabShare = useCallback(() => {
+    tabShareEpochRef.current += 1;
+    const stop = tabCaptureStopRef.current;
+    tabCaptureStopRef.current = null;
+    const display = tabDisplayStreamRef.current;
+    tabDisplayStreamRef.current = null;
+    stop?.();
+    if (!stop) display?.getTracks().forEach((t) => t.stop());
+  }, []);
+
   const stopLive = useCallback(async (opts?: { reason?: "manual" | "inactivity" | "max_session" }) => {
     const reason = opts?.reason ?? "manual";
     // Chuck v2: inactivity / max-session still stop the session for admins, but
     // leave the transcript on screen. Manual Stop always wipes (privacy).
     const keepTranscript = reason !== "manual" && isAdminRef.current;
+    const hadLiveWork = sessionIdRef.current != null;
     clearSessionAutoStopTimers();
 
-    stopTranscription(keepTranscript ? { preserveTokens: true } : undefined);
+    // Same turn: drop the socket and the tab-audio tracks. Do not wait for
+    // Soniox `finished` — that leaves the button on Stop.
+    stopTranscription({
+      preserveTokens: keepTranscript,
+      immediate: reason === "manual",
+    });
+    releaseTabShare();
+    stopOwnedMic();
+
     if (!keepTranscript) {
       clearTokens();
       setMarkedRowId(null);
       setNotes("");
-      if (reason === "manual") {
+      if (reason === "manual" && hadLiveWork) {
         setClearedForPrivacy(true);
         setTimeout(() => setClearedForPrivacy(false), 4000);
       }
     }
 
-    stopOwnedMic();
-    if (tabCaptureStopRef.current) {
-      tabCaptureStopRef.current();
-      tabCaptureStopRef.current = null;
-    } else if (tabStream) {
-      tabStream.getTracks().forEach((t) => t.stop());
-    }
-    setTabStream(null);
     await closeBillingSession();
     setHistoryRefreshKey((k) => k + 1);
-  }, [clearTokens, clearSessionAutoStopTimers, closeBillingSession, stopOwnedMic, stopTranscription, tabStream]);
+  }, [clearTokens, clearSessionAutoStopTimers, closeBillingSession, releaseTabShare, stopOwnedMic, stopTranscription]);
   stopLiveRef.current = stopLive;
 
   useEffect(() => {
     if (state !== "Error" && state !== "Canceled") return;
+    if (startingRef.current || expectCancelRef.current) return;
     stopOwnedMic();
+    releaseTabShare();
     if (!sessionIdRef.current) return;
     void closeBillingSession();
-  }, [state, closeBillingSession, stopOwnedMic]);
+  }, [state, closeBillingSession, releaseTabShare, stopOwnedMic]);
 
   useEffect(() => {
     return () => {
-      stopTranscription();
+      tabShareEpochRef.current += 1;
+      stopTranscription({ immediate: true });
       setMeterStream(null);
       micStreamRef.current?.getTracks().forEach((t) => t.stop());
       micStreamRef.current = null;
+      tabCaptureStopRef.current?.();
+      tabCaptureStopRef.current = null;
       void closeBillingSession();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SONIOX_X_INPUT_STORAGE_KEY, inputMode);
+    } catch {
+      /* private mode */
+    }
+  }, [inputMode]);
 
   useEffect(() => {
     if (recording) return;
@@ -945,7 +988,12 @@ export default function TrialSonioxXWorkspace() {
     return () => clearInterval(interval);
   }, [liveSessionId]);
 
-  const startLive = useCallback(async (providedStream?: MediaStream) => {
+  const startLive = useCallback(async (providedStream?: MediaStream, shareEpoch?: number) => {
+    const shareStale = () => shareEpoch != null && tabShareEpochRef.current !== shareEpoch;
+    if (shareStale()) {
+      providedStream?.getTracks().forEach((t) => t.stop());
+      return;
+    }
     if (starting || recording) return;
     if (user && sonioxXDailyCapExhausted(user)) {
       setSessionError("You have used all of your allowed minutes for today.");
@@ -956,6 +1004,7 @@ export default function TrialSonioxXWorkspace() {
       return;
     }
     setStarting(true);
+    startingRef.current = true;
     setSessionError(null);
     setClearedForPrivacy(false);
     setMarkedRowId(null);
@@ -973,6 +1022,11 @@ export default function TrialSonioxXWorkspace() {
       const sessionRes = await startSessionMut.mutateAsync({
         data: { srcLang: langA, tgtLang: langB },
       });
+      if (shareStale()) {
+        sessionIdRef.current = sessionRes.sessionId;
+        await closeBillingSession();
+        return;
+      }
       rememberSessionPresence(
         sessionRes.sessionId,
         (sessionRes as { presenceKey?: string }).presenceKey,
@@ -988,12 +1042,31 @@ export default function TrialSonioxXWorkspace() {
 
       const tokenPromise = getTokenMut.mutateAsync({ data: { sessionId: sessionRes.sessionId } });
       const [stream, tokenRes] = await Promise.all([micPromise, tokenPromise]);
+      if (shareStale()) {
+        stream.getTracks().forEach((t) => t.stop());
+        await closeBillingSession();
+        return;
+      }
       const apiKey = tokenRes.apiKey?.trim();
       if (!apiKey) throw new Error("Could not issue a transcription token.");
       if (openedMic) micStreamRef.current = stream;
 
-      await startTranscription({ stream, apiKey });
-      setMeterStream(stream);
+      expectCancelRef.current = true;
+      try {
+        await startTranscription({ stream, apiKey });
+      } finally {
+        window.setTimeout(() => {
+          expectCancelRef.current = false;
+        }, 0);
+      }
+      if (shareStale()) {
+        stopTranscription({ immediate: true });
+        stream.getTracks().forEach((t) => t.stop());
+        await closeBillingSession();
+        return;
+      }
+      // The level meter clones the stream. Soniox already clones tab audio once.
+      if (openedMic) setMeterStream(stream);
 
       // ── 5-minute inactivity auto-stop (same as Chuck / chunk-v2) ──────────
       const scheduleInactivity = () => {
@@ -1022,9 +1095,7 @@ export default function TrialSonioxXWorkspace() {
         stopOwnedMic();
       } else {
         setMeterStream(null);
-        tabCaptureStopRef.current?.();
-        tabCaptureStopRef.current = null;
-        setTabStream(null);
+        releaseTabShare();
       }
       const code = apiErrorCode(err);
       if (code === "FEEDBACK_REQUIRED") {
@@ -1038,6 +1109,7 @@ export default function TrialSonioxXWorkspace() {
       await closeBillingSession();
     } finally {
       setStarting(false);
+      startingRef.current = false;
     }
   }, [
     closeBillingSession,
@@ -1046,6 +1118,7 @@ export default function TrialSonioxXWorkspace() {
     langB,
     pairReady,
     recording,
+    releaseTabShare,
     selectedDeviceId,
     sonioxA,
     sonioxB,
@@ -1054,27 +1127,40 @@ export default function TrialSonioxXWorkspace() {
     startTranscription,
     starting,
     stopOwnedMic,
+    stopTranscription,
     user,
   ]);
 
   const handleStartTabAudio = async () => {
+    const epoch = tabShareEpochRef.current;
     setSessionError(null);
+    setPickingTab(true);
+    startingRef.current = true;
     try {
       const captured = await captureTabAudio();
+      if (epoch !== tabShareEpochRef.current) {
+        captured.stop();
+        return;
+      }
       tabCaptureStopRef.current = captured.stop;
-      setTabStream(captured.displayStream);
+      tabDisplayStreamRef.current = captured.displayStream;
       captured.audioStream.getAudioTracks()[0]?.addEventListener("ended", () => {
         void stopLive();
       });
-      await startLive(captured.audioStream);
+      await startLive(captured.audioStream, epoch);
     } catch (err) {
+      if (epoch !== tabShareEpochRef.current) return;
+      releaseTabShare();
       if (isGetDisplayMediaCancel(err)) return;
       setSessionError(err instanceof Error ? err.message : "Could not capture tab audio.");
+    } finally {
+      setPickingTab(false);
+      if (!recording) startingRef.current = false;
     }
   };
 
   const handleToggle = () => {
-    if (recording || starting) {
+    if (recording || starting || pickingTab) {
       void stopLive();
       return;
     }
@@ -1590,7 +1676,7 @@ export default function TrialSonioxXWorkspace() {
                         <ShieldCheck className="w-5 h-5 text-emerald-600" />
                       </div>
                       <p className="text-sm font-semibold text-emerald-700">Session cleared</p>
-                      <p className="text-xs text-muted-foreground/70 mt-1">No session data was stored</p>
+                      <p className="text-xs text-muted-foreground/70 mt-1">Nothing was stored. You can start the next call.</p>
                     </>
                   ) : recording ? (
                     <>
@@ -1917,21 +2003,21 @@ export default function TrialSonioxXWorkspace() {
                 </div>
               ) : (
                 <div className="relative w-full sm:w-auto">
-                  {recording && (
+                  {(recording || pickingTab) && (
                     <span className="absolute inset-0 rounded-full border-2 border-destructive animate-ping opacity-20 pointer-events-none" />
                   )}
                   <button
                     type="button"
                     onClick={handleToggle}
-                    disabled={starting || (!recording && !pairReady)}
+                    disabled={(starting && !pickingTab) || (!recording && !pickingTab && !starting && !pairReady)}
                     className={`w-full sm:w-auto h-11 sm:px-10 rounded-full flex items-center justify-center gap-2.5 font-semibold text-[15px] shadow-md transition-all duration-200 active:scale-95 disabled:opacity-70 ${
-                      recording
+                      recording || pickingTab
                         ? "bg-destructive text-white hover:bg-destructive/90"
                         : "bg-primary text-primary-foreground hover:bg-primary/92 hover:shadow-[0_0_28px_rgba(56,189,248,0.45)] hover:scale-[1.02]"
                     }`}
                   >
-                    <span className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${recording ? "bg-white animate-pulse" : "bg-white/80"}`} />
-                    {starting ? "Starting…" : recording ? "Stop" : "Start"}
+                    <span className={`w-2.5 h-2.5 rounded-full flex-shrink-0 ${recording || pickingTab ? "bg-white animate-pulse" : "bg-white/80"}`} />
+                    {recording || pickingTab ? "Stop" : starting ? "Starting…" : "Start"}
                   </button>
                 </div>
               )}
