@@ -321,6 +321,60 @@ describe("rowsFromSonioxTokens", () => {
     expect(rows[1]?.origFinal).toBe("Hi everyone.");
   });
 
+  it("keeps one bubble when a short word is finalized again and again", () => {
+    const rows = rowsFromSonioxTokens([
+      tok({ text: "10.", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: " عشرة.", speaker: "1", language: "ar", translation_status: "translation" }),
+      tok({ text: "10", speaker: "2", language: "en", translation_status: "original" }),
+      tok({ text: " عشرة", speaker: "2", language: "ar", translation_status: "translation" }),
+      tok({ text: " 10", speaker: "3", language: "en", translation_status: "original" }),
+      tok({ text: " عشرة", speaker: "3", language: "ar", translation_status: "translation" }),
+      tok({ text: "10", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: "10", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: "10", speaker: "4", language: "en", translation_status: "original" }),
+      tok({ text: "okay.", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: "حسنًا.", speaker: "1", language: "ar", translation_status: "translation" }),
+      tok({ text: "Okay", speaker: "2", language: "en", translation_status: "original" }),
+      tok({ text: "حسنًا.", speaker: "2", language: "ar", translation_status: "translation" }),
+    ]);
+    expect(rows.map((r) => [r.origFinal, r.transFinal])).toEqual([
+      ["10.", " عشرة."],
+      ["okay.", "حسنًا."],
+    ]);
+  });
+
+  it("collapses a short word repeated inside one bubble", () => {
+    const rows = rowsFromSonioxTokens([
+      tok({ text: "10", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: " 10", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: " 10", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: " عشرة عشرة عشرة", speaker: "1", language: "ar", translation_status: "translation" }),
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.origFinal).toBe("10");
+    expect(rows[0]?.transFinal).toBe(" عشرة");
+  });
+
+  it("shows the same short word again after real speech", () => {
+    const rows = rowsFromSonioxTokens([
+      tok({ text: "10.", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: "10", speaker: "2", language: "en", translation_status: "original" }),
+      tok({ text: "عطتني الإيصال.", speaker: "1", language: "ar", translation_status: "original" }),
+      tok({ text: "She gave me the receipt.", speaker: "1", language: "en", translation_status: "translation" }),
+      tok({ text: "10", speaker: "2", language: "en", translation_status: "original" }),
+    ]);
+    expect(rows.map((r) => r.origFinal)).toEqual(["10.", "عطتني الإيصال.", "10"]);
+  });
+
+  it("keeps a real number that looks like two copies", () => {
+    const rows = rowsFromSonioxTokens([
+      tok({ text: "1010", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: "111", speaker: "1", language: "en", translation_status: "original" }),
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.origFinal).toBe("1010111");
+  });
+
   it("does not open a new bubble when only the translation speaker id differs", () => {
     const rows = rowsFromSonioxTokens([
       tok({ text: "Hello", speaker: "1", language: "en", translation_status: "original" }),
@@ -390,6 +444,20 @@ describe("attachNonFinalRows", () => {
     ]);
     expect(live).toHaveLength(2);
     expect(live[1]?.origPartial).toBe("عشرة آلاف");
+  });
+
+  it("does not open a live bubble for another copy of the same short word", () => {
+    const finalized = rowsFromSonioxTokens([
+      tok({ text: "10", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: " عشرة", speaker: "1", language: "ar", translation_status: "translation" }),
+    ]);
+    const live = attachNonFinalRows(finalized, [
+      tok({ text: "10", speaker: "2", language: "en", translation_status: "original", is_final: false }),
+    ]);
+    expect(live).toHaveLength(1);
+    expect(live[0]?.origFinal).toBe("10");
+    expect(live[0]?.origPartial).toBe("");
+    expect(live[0]?.transFinal).toBe(" عشرة");
   });
 
   it("paints a live translation on its own final original, then continues the live row", () => {

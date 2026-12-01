@@ -179,6 +179,9 @@ function effectiveSpokenSpeakers(tokens: Token[]): (string | undefined)[] {
  *   often gives both talkers one speaker id, so language is the reliable turn signal.
  *   Tokens without letters (digits, punctuation) never switch the language.
  *
+ * A short word that just repeated ("10", "okay", or the same word glued
+ * on again) does not open another bubble and does not keep stacking.
+ *
  * Translation tokens trail their originals, so each one goes to the latest row
  * spoken in the other language, not blindly to the newest row.
  */
@@ -258,6 +261,105 @@ function translationTargetIndex(rows: readonly SonioxXRow[], token: Token): numb
   return rows.length - 1;
 }
 
+/**
+ * Quiet audio makes Soniox lock onto one short word ("10", "okay", …) and
+ * finalize it again and again. Speaker or language flicker then opens a new
+ * bubble for every copy. Keep the first short utterance; drop the copies
+ * until the words actually change.
+ */
+const SHORT_LOOP_MAX_WORDS = 2;
+const SHORT_LOOP_MAX_CHARS = 24;
+
+function unitKey(unit: string): string {
+  return unit.replace(/[\p{P}\p{S}]+/gu, "").toLowerCase();
+}
+
+function loopKey(text: string): string | null {
+  const words = text.trim().split(/[\s\p{P}\p{S}]+/u).filter(Boolean);
+  if (words.length === 0 || words.length > SHORT_LOOP_MAX_WORDS) return null;
+  const key = words.join("").toLowerCase();
+  if (!key || key.length > SHORT_LOOP_MAX_CHARS) return null;
+  if (!/[\p{L}\p{N}]/u.test(key)) return null;
+  return key;
+}
+
+/** "10 10 10" / "okay. okay." → one copy. Leaves real numbers like "1010" alone. */
+function collapseStutter(text: string): string {
+  const m = /^(\s*)([\s\S]*?)(\s*)$/u.exec(text);
+  if (!m) return text;
+  const lead = m[1] ?? "";
+  const core = m[2] ?? "";
+  const tail = m[3] ?? "";
+  if (!core) return text;
+
+  const parts = core.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    const key = unitKey(parts[0] ?? "");
+    if (key && key.length <= SHORT_LOOP_MAX_CHARS && parts.every((part) => unitKey(part) === key)) {
+      return `${lead}${parts[0]}${tail}`;
+    }
+  }
+
+  // Glued copies ("101010") only. Two copies ("1010") stay, so a real number is kept.
+  if (core.length >= 6 && core.length <= 64) {
+    const glued = /^(.{2,16}?)\1{2,}$/u.exec(core);
+    const unit = glued?.[1] ?? "";
+    if (unit && /[\p{L}\p{N}]/u.test(unit)) return `${lead}${unit}${tail}`;
+  }
+
+  return text;
+}
+
+function rowOrigText(row: SonioxXRow): string {
+  return `${row.origFinal}${row.origPartial}`;
+}
+
+function rowTransText(row: SonioxXRow): string {
+  return `${row.transFinal}${row.transPartial}`;
+}
+
+function calmStutterInRow(row: SonioxXRow): SonioxXRow {
+  const origJoined = rowOrigText(row);
+  const transJoined = rowTransText(row);
+  const orig = collapseStutter(origJoined);
+  const trans = collapseStutter(transJoined);
+  if (orig === origJoined && trans === transJoined) return row;
+  return {
+    ...row,
+    origFinal: orig === origJoined ? row.origFinal : orig,
+    origPartial: orig === origJoined ? row.origPartial : "",
+    transFinal: trans === transJoined ? row.transFinal : trans,
+    transPartial: trans === transJoined ? row.transPartial : "",
+  };
+}
+
+function calmRepeatedShortRows(rows: SonioxXRow[]): SonioxXRow[] {
+  const out: SonioxXRow[] = [];
+  let lastKey: string | null = null;
+  for (const row of rows) {
+    const calmed = calmStutterInRow(row);
+    const orig = rowOrigText(calmed);
+    const key = loopKey(orig);
+    if (key && key === lastKey) {
+      const prev = out[out.length - 1];
+      const prevTrans = prev ? rowTransText(prev).trim() : "";
+      const nextTrans = rowTransText(calmed).trim();
+      if (prev && !prevTrans && nextTrans) {
+        out[out.length - 1] = {
+          ...prev,
+          transFinal: calmed.transFinal,
+          transPartial: calmed.transPartial,
+          transLang: prev.transLang || calmed.transLang,
+        };
+      }
+      continue;
+    }
+    if (orig.trim()) lastKey = key;
+    out.push(calmed);
+  }
+  return out;
+}
+
 function shouldOpenNewRow(current: SonioxXRow, next: SonioxXRow, nextOrigMs?: number): boolean {
   const speakerChanged = Boolean(current.speaker && next.speaker && current.speaker !== next.speaker);
   const longPause = Boolean(
@@ -285,9 +387,9 @@ function mergeLiveRow(base: SonioxXRow, live: SonioxXRow): SonioxXRow {
  * dense tab-audio partials do not rebuild the committed transcript.
  */
 export function attachNonFinalRows(finalized: SonioxXRow[], nonFinalTokens: Token[]): SonioxXRow[] {
-  if (nonFinalTokens.length === 0) return finalized;
+  if (nonFinalTokens.length === 0) return calmRepeatedShortRows(finalized);
   let live = rowsFromSonioxTokens(nonFinalTokens).filter(rowHasVisibleText);
-  if (live.length === 0) return finalized;
+  if (live.length === 0) return calmRepeatedShortRows(finalized);
   const out = finalized.slice();
   // A live translation with no original belongs to an already-final original.
   const lead = live[0]!;
@@ -296,14 +398,14 @@ export function attachNonFinalRows(finalized: SonioxXRow[], nonFinalTokens: Toke
     out[idx] = mergeLiveRow(out[idx]!, lead);
     live = live.slice(1);
   }
-  if (live.length === 0) return out;
-  if (out.length === 0) return live;
+  if (live.length === 0) return calmRepeatedShortRows(out);
+  if (out.length === 0) return calmRepeatedShortRows(live);
   const last = out[out.length - 1]!;
   const firstLive = live[0]!;
   if (shouldOpenNewRow(last, firstLive, firstLive.lastOrigMs)) {
-    return [...out, ...live];
+    return calmRepeatedShortRows([...out, ...live]);
   }
-  return [...out.slice(0, -1), mergeLiveRow(last, firstLive), ...live.slice(1)];
+  return calmRepeatedShortRows([...out.slice(0, -1), mergeLiveRow(last, firstLive), ...live.slice(1)]);
 }
 
 export function rowsFromSonioxTokens(tokens: Token[]): SonioxXRow[] {
@@ -370,12 +472,14 @@ export function rowsFromSonioxTokens(tokens: Token[]): SonioxXRow[] {
     appendTranslation(rows[translationTargetIndex(rows, token)]!, token);
   }
 
-  return rows.filter(
-    (row) =>
-      row.origFinal ||
-      row.origPartial ||
-      row.transFinal ||
-      row.transPartial,
+  return calmRepeatedShortRows(
+    rows.filter(
+      (row) =>
+        row.origFinal ||
+        row.origPartial ||
+        row.transFinal ||
+        row.transPartial,
+    ),
   );
 }
 
