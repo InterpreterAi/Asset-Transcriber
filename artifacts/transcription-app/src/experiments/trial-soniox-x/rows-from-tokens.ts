@@ -271,7 +271,29 @@ const SHORT_LOOP_MAX_WORDS = 2;
 const SHORT_LOOP_MAX_CHARS = 24;
 
 function unitKey(unit: string): string {
-  return unit.replace(/[\p{P}\p{S}]+/gu, "").toLowerCase();
+  return unit.replace(/[\p{P}\p{S}\p{M}]+/gu, "").toLowerCase();
+}
+
+/** Quiet-audio loop words. A real "yes, yes" stays; a wall of them does not. */
+const ACK_KEYS = new Set([
+  "yes", "yeah", "yep", "yup", "ya",
+  "ok", "okay", "okey",
+  "no", "nope", "nah",
+  "mhm", "uh", "um", "ah", "oh", "hmm", "mm", "aha",
+  "نعم", "أجل", "ايوه", "ايوة", "حاضر", "حاضرة", "حسنا", "تمام", "اوكي",
+]);
+
+function isAck(key: string): boolean {
+  if (ACK_KEYS.has(key)) return true;
+  return /^(h+m+|u+h+|u+m+|m+|a+h+|o+h+)$/.test(key);
+}
+
+/** 4+ identical acks or numbers, or 6+ of any word, is a stuck loop — keep one. */
+function shouldCollapseRun(key: string, run: number): boolean {
+  if (!key || key.length > SHORT_LOOP_MAX_CHARS) return false;
+  if (run >= 6) return true;
+  if (run >= 4 && (isAck(key) || /^\p{N}+$/u.test(key))) return true;
+  return false;
 }
 
 function loopKey(text: string): string | null {
@@ -283,7 +305,12 @@ function loopKey(text: string): string | null {
   return key;
 }
 
-/** "10 10 10" / "okay. okay." → one copy. Leaves real numbers like "1010" alone. */
+/**
+ * Collapse a stuck run even when it sits inside a real sentence.
+ * "Yes. Yes. Yes. Yes. Okay. Perfect." → "Yes. Okay. Perfect."
+ * Three "yes" in a row, and "أنا، أنا، أنا", stay.
+ * "101010" still collapses below. Two copies ("1010") stay.
+ */
 function collapseStutter(text: string): string {
   const m = /^(\s*)([\s\S]*?)(\s*)$/u.exec(text);
   if (!m) return text;
@@ -293,11 +320,23 @@ function collapseStutter(text: string): string {
   if (!core) return text;
 
   const parts = core.split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) {
-    const key = unitKey(parts[0] ?? "");
-    if (key && key.length <= SHORT_LOOP_MAX_CHARS && parts.every((part) => unitKey(part) === key)) {
-      return `${lead}${parts[0]}${tail}`;
+  if (parts.length >= 4) {
+    const kept: string[] = [];
+    let collapsed = false;
+    let i = 0;
+    while (i < parts.length) {
+      const key = unitKey(parts[i] ?? "");
+      let j = i + 1;
+      while (j < parts.length && key && unitKey(parts[j] ?? "") === key) j += 1;
+      if (shouldCollapseRun(key, j - i)) {
+        kept.push(parts[i]!);
+        collapsed = true;
+      } else {
+        for (let k = i; k < j; k++) kept.push(parts[k]!);
+      }
+      i = j;
     }
+    if (collapsed) return `${lead}${kept.join(" ")}${tail}`;
   }
 
   // Glued copies ("101010") only. Two copies ("1010") stay, so a real number is kept.

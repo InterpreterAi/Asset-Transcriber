@@ -348,11 +348,46 @@ describe("rowsFromSonioxTokens", () => {
       tok({ text: "10", speaker: "1", language: "en", translation_status: "original" }),
       tok({ text: " 10", speaker: "1", language: "en", translation_status: "original" }),
       tok({ text: " 10", speaker: "1", language: "en", translation_status: "original" }),
-      tok({ text: " عشرة عشرة عشرة", speaker: "1", language: "ar", translation_status: "translation" }),
+      tok({ text: " 10", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: " عشرة عشرة عشرة عشرة عشرة عشرة", speaker: "1", language: "ar", translation_status: "translation" }),
     ]);
     expect(rows).toHaveLength(1);
     expect(rows[0]?.origFinal).toBe("10");
     expect(rows[0]?.transFinal).toBe(" عشرة");
+  });
+
+  it("collapses a yes wall inside the sentence and keeps the real words", () => {
+    const rows = rowsFromSonioxTokens([
+      tok({
+        text: "she cried. Yes. Yes. Yes. Yes. Yes. Yes. Yes. Okay. Yes. Yes. Yes. Yes. Okay. Perfect. Um, just follow up with her doctor.",
+        speaker: "1",
+        language: "en",
+        translation_status: "original",
+      }),
+      tok({
+        text: " بكت. نعم. نعم. نعم. نعم. حسنًا. نعم. نعم. نعم. نعم. حسنًا. فقط تابعي مع الطبيبة.",
+        speaker: "1",
+        language: "ar",
+        translation_status: "translation",
+      }),
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.origFinal).toBe(
+      "she cried. Yes. Okay. Yes. Okay. Perfect. Um, just follow up with her doctor.",
+    );
+    expect(rows[0]?.transFinal).toBe(" بكت. نعم. حسنًا. نعم. حسنًا. فقط تابعي مع الطبيبة.");
+  });
+
+  it("keeps a short real yes and a real repeated word", () => {
+    const rows = rowsFromSonioxTokens([
+      tok({
+        text: "Yesterday and today, she cried. Yes. Yes. Yes. أنا، أنا، أنا، كما تعلم.",
+        speaker: "1",
+        language: "ar",
+        translation_status: "original",
+      }),
+    ]);
+    expect(rows[0]?.origFinal).toBe("Yesterday and today, she cried. Yes. Yes. Yes. أنا، أنا، أنا، كما تعلم.");
   });
 
   it("shows the same short word again after real speech", () => {
