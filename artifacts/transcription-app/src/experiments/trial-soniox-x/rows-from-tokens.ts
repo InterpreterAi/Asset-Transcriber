@@ -69,8 +69,8 @@ function appendTranslation(row: SonioxXRow, token: Token): void {
  * then labels the rest. Look ahead so those unlabeled words join the new bubble
  * instead of sticking to the previous speaker.
  *
- * Also collapse short A→B→A flicker (1 letter, or a tiny backchannel like "Okay")
- * so "Okay" mid-monologue does not steal a bubble / stripe color.
+ * A 1-letter A→B→A flicker is noise. A real short reply ("Yes.", "No.", "Okay.")
+ * from another speaker stays on that speaker, so it keeps its own bubble.
  */
 function effectiveSpokenSpeakers(tokens: Token[]): (string | undefined)[] {
   const n = tokens.length;
@@ -119,35 +119,6 @@ function effectiveSpokenSpeakers(tokens: Token[]): (string | undefined)[] {
         assigned[k] = prev;
         changed = true;
       }
-    }
-
-    // Short backchannel run B between A … A (e.g. "Okay.") — keep on A.
-    // Do NOT collapse real short turns ("Hi.", "Hi everyone.").
-    for (let k = 1; k < assigned.length; ) {
-      const prev = assigned[k - 1];
-      const sp = assigned[k];
-      if (!prev || !sp || sp === prev) {
-        k += 1;
-        continue;
-      }
-      let end = k;
-      while (end < assigned.length && assigned[end] === sp) end += 1;
-      const next = end < assigned.length ? assigned[end] : undefined;
-      if (next !== prev) {
-        k = end;
-        continue;
-      }
-      const runText = Array.from({ length: end - k }, (_, j) => tokens[orig[k + j]!]!.text ?? "")
-        .join("")
-        .trim();
-      if (
-        end - k <= 2 &&
-        /^(ok(ay)?|yes|yeah|yep|yup|no|nope|nah|hmm+|uh+|um+|mhm|aha|ah|oh)\.?!?$/i.test(runText)
-      ) {
-        for (let j = k; j < end; j++) assigned[j] = prev;
-        changed = true;
-      }
-      k = end;
     }
 
     if (!changed) break;
@@ -553,8 +524,7 @@ export function snapshotLinesFromSonioxXRows(rows: SonioxXRow[]): {
 /**
  * Stripe key: speaker id only.
  * Same speaker keeps one stripe color even when they code-switch (AR↔EN).
- * Different speakers still rotate. (EN↔ES false-same speaker-id across talkers
- * is handled by diarization + the short backchannel collapse above.)
+ * Different speakers still rotate.
  */
 export function stripeSlotKey(speaker: string | undefined, _origLang?: string | undefined): string {
   return (speaker ?? "").trim() || "unknown";

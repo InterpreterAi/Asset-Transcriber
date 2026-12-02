@@ -188,15 +188,36 @@ describe("rowsFromSonioxTokens", () => {
     ]);
   });
 
-  it("collapses a mis-diarized short Okay onto the surrounding speaker id", () => {
+  it("keeps a short Okay from the other speaker on that speaker", () => {
     const rows = rowsFromSonioxTokens([
       tok({ text: "أنا هترجم كل حاجة. ", speaker: "1", language: "ar", translation_status: "original" }),
       tok({ text: "Okay.", speaker: "2", language: "en", translation_status: "original" }),
       tok({ text: " بس أنتم اتكلموا عادي.", speaker: "1", language: "ar", translation_status: "original" }),
     ]);
     expect(rows).toHaveLength(3);
-    expect(rows.map((r) => r.speaker)).toEqual(["1", "1", "1"]);
+    expect(rows.map((r) => r.speaker)).toEqual(["1", "2", "1"]);
     expect(rows[1]?.origFinal).toBe("Okay.");
+  });
+
+  it("keeps a patient's yes or no in its own bubble when the doctor continues", () => {
+    const rows = rowsFromSonioxTokens([
+      tok({ text: "Are you comfortable? ", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: "Yes. ", speaker: "2", language: "en", translation_status: "original" }),
+      tok({ text: "Like that? ", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: "Okay. ", speaker: "2", language: "en", translation_status: "original" }),
+      tok({ text: "Do you want another pillow or anything? ", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: "No. ", speaker: "2", language: "en", translation_status: "original" }),
+      tok({ text: "All right. Perfect.", speaker: "1", language: "en", translation_status: "original" }),
+    ]);
+    expect(rows.map((r) => [r.speaker, r.origFinal])).toEqual([
+      ["1", "Are you comfortable? "],
+      ["2", "Yes. "],
+      ["1", "Like that? "],
+      ["2", "Okay. "],
+      ["1", "Do you want another pillow or anything? "],
+      ["2", "No. "],
+      ["1", "All right. Perfect."],
+    ]);
   });
 
   it("opens a bubble for an English word inside Arabic too (every language change)", () => {
