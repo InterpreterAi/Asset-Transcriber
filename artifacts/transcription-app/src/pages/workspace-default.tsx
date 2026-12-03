@@ -199,6 +199,7 @@ export default function WorkspaceDefault() {
   useEffect(() => { langARef.current = langA; }, [langA]);
   useEffect(() => { langBRef.current = langB; }, [langB]);
   const micLabelRef = useRef("Microphone");
+  const tabTitleRef = useRef<string | null>(null);
   const dailyCapRef = useRef<{ minutesUsedToday: number; dailyLimitMinutes: number } | null>(null);
 
   useEffect(() => {
@@ -337,6 +338,7 @@ export default function WorkspaceDefault() {
     onRecordingStopped: () => {
       void queryClient.invalidateQueries({ queryKey: getGetMeQueryKey() });
     },
+    tabTitleRef,
     onAdminSnapshotBuffersUpdated: () => {
       if (snapshotCtxRef.current.debounce != null) return;
       snapshotCtxRef.current.debounce = setTimeout(() => {
@@ -355,6 +357,7 @@ export default function WorkspaceDefault() {
             langA:       langARef.current,
             langB:       langBRef.current,
             micLabel:    micLabelRef.current,
+            tabTitle:    tabTitleRef.current,
             transcript:  snap.transcript,
             translation: snap.translation,
             transcriptLines:  snap.transcriptLines,
@@ -980,6 +983,7 @@ export default function WorkspaceDefault() {
           langA:       langARef.current,
           langB:       langBRef.current,
           micLabel:    micLabelRef.current,
+          tabTitle:    tabTitleRef.current,
           transcript:  snap.transcript,
           translation: snap.translation,
           transcriptLines:  snap.transcriptLines,
@@ -1031,6 +1035,7 @@ export default function WorkspaceDefault() {
     if (transcription.isRecording) {
       void transcription.stop().catch(() => { /* stop should never crash UI */ });
       // Stop tab stream tracks when we stop recording
+      tabTitleRef.current = null;
       if (tabCaptureStopRef.current) {
         tabCaptureStopRef.current();
         tabCaptureStopRef.current = null;
@@ -1047,6 +1052,7 @@ export default function WorkspaceDefault() {
       void handleStartTabAudio();
     } else {
       setClearedForPrivacy(false);
+      tabTitleRef.current = null;
       transcription.start(selectedDeviceId);
     }
   };
@@ -1055,9 +1061,11 @@ export default function WorkspaceDefault() {
     setTabCaptureError(null);
     try {
       const captured = await captureTabAudio();
+      tabTitleRef.current = captured.tabTitle;
       tabCaptureStopRef.current = captured.stop;
       setTabStream(captured.displayStream);
       captured.audioStream.getAudioTracks()[0]?.addEventListener("ended", () => {
+        tabTitleRef.current = null;
         tabCaptureStopRef.current?.();
         tabCaptureStopRef.current = null;
         void transcription.stop().catch(() => { /* stop should never crash UI */ });
@@ -1069,10 +1077,12 @@ export default function WorkspaceDefault() {
       } catch (startErr) {
         captured.stop();
         tabCaptureStopRef.current = null;
+        tabTitleRef.current = null;
         setTabStream(null);
         throw startErr;
       }
     } catch (err) {
+      tabTitleRef.current = null;
       if (isGetDisplayMediaCancel(err)) return;
       setTabCaptureError(err instanceof Error ? err.message : "Could not capture tab audio.");
     }

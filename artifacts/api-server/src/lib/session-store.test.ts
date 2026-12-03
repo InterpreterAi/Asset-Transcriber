@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { describe, it, beforeEach } from "node:test";
 import {
   applyLiveSnapshotMicLabel,
+  applyLiveSnapshotTabTitle,
   ensureLiveSnapshot,
   isFreshSessionHeartbeat,
   isPlaceholderAudioLabel,
   liveSessionPresence,
+  sanitizeSharedTabTitle,
   sessionStore,
 } from "./session-store.js";
 
@@ -31,6 +33,30 @@ describe("admin live presence", () => {
     const p = liveSessionPresence(3, new Date(), Date.now());
     assert.equal(p.hasSnapshot, true);
     assert.equal(p.micLabel, "Browser Tab Audio");
+    assert.equal(p.tabTitle, null);
+  });
+
+  it("shows the mirrored tab title on a tab session and clears it for a microphone", () => {
+    ensureLiveSnapshot(4, { langA: "en", langB: "ar" });
+    applyLiveSnapshotMicLabel(4, "Browser Tab Audio");
+    applyLiveSnapshotTabTitle(4, "  Portal  ", true);
+    assert.equal(liveSessionPresence(4, new Date(), Date.now()).tabTitle, "Portal");
+
+    applyLiveSnapshotTabTitle(4, "Browser Tab Audio", true);
+    assert.equal(liveSessionPresence(4, new Date(), Date.now()).tabTitle, null);
+
+    applyLiveSnapshotTabTitle(4, "https://interpreters.propio-ls.com/Login?ReturnUrl=%2FPortal", true);
+    assert.equal(
+      liveSessionPresence(4, new Date(), Date.now()).tabTitle,
+      "https://interpreters.propio-ls.com/Login?ReturnUrl=%2FPortal",
+    );
+
+    applyLiveSnapshotMicLabel(4, "MacBook Pro Microphone");
+    const mic = liveSessionPresence(4, new Date(), Date.now());
+    assert.equal(mic.micLabel, "MacBook Pro Microphone");
+    assert.equal(mic.tabTitle, null);
+    assert.equal(sanitizeSharedTabTitle("screen"), null);
+    assert.equal(sanitizeSharedTabTitle("a".repeat(200))?.length, 160);
   });
 
   it("parses lastActivityAt ISO strings from Postgres", () => {

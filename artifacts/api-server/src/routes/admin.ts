@@ -692,6 +692,7 @@ function packAdminLiveSessionRow(s: {
   durationSeconds: number;
   hasSnapshot: boolean;
   micLabel: string | null;
+  tabTitle: string | null;
   openSessionsForUser: number;
   openSessionOrdinal: number;
   translationStack: "libre" | "openai" | "soniox";
@@ -729,6 +730,7 @@ function packAdminLiveSessionRow(s: {
     durationSeconds: s.durationSeconds,
     hasSnapshot: s.hasSnapshot,
     micLabel: s.micLabel,
+    tabTitle: s.tabTitle,
     openSessionsForUser: s.openSessionsForUser,
     openSessionOrdinal: s.openSessionOrdinal,
     translationStack: s.translationStack,

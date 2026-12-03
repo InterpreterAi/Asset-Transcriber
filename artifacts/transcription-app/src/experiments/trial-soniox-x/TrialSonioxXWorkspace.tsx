@@ -526,6 +526,7 @@ export default function TrialSonioxXWorkspace() {
   const langARef = useRef(langA);
   const langBRef = useRef(langB);
   const micLabelRef = useRef("Microphone");
+  const tabTitleRef = useRef<string | null>(null);
   const workspaceThemeRef = useRef(workspaceTheme);
   const workspaceFontPxRef = useRef(workspaceFontPx);
   const layoutStackedRef = useRef(layoutStacked);
@@ -772,6 +773,7 @@ export default function TrialSonioxXWorkspace() {
   }, []);
 
   const releaseTabShare = useCallback(() => {
+    tabTitleRef.current = null;
     tabShareEpochRef.current += 1;
     const stop = tabCaptureStopRef.current;
     tabCaptureStopRef.current = null;
@@ -927,6 +929,7 @@ export default function TrialSonioxXWorkspace() {
             ? Math.floor((Date.now() - startTimeRef.current) / 1000)
             : 0,
           micLabel: micLabelRef.current,
+          tabTitle: tabTitleRef.current,
         }),
       })
         .then(async (res) => {
@@ -974,6 +977,7 @@ export default function TrialSonioxXWorkspace() {
           langA: langARef.current,
           langB: langBRef.current,
           micLabel: micLabelRef.current,
+          tabTitle: tabTitleRef.current,
           transcript: transcriptLines.join("\n"),
           translation: translationLines.join("\n"),
           transcriptLines,
@@ -1144,6 +1148,7 @@ export default function TrialSonioxXWorkspace() {
         captured.stop();
         return;
       }
+      tabTitleRef.current = captured.tabTitle;
       tabCaptureStopRef.current = captured.stop;
       tabDisplayStreamRef.current = captured.displayStream;
       captured.audioStream.getAudioTracks()[0]?.addEventListener("ended", () => {

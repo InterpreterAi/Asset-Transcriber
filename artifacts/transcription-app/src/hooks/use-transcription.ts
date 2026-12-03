@@ -3207,6 +3207,11 @@ export type UseTranscriptionOptions = {
    * (live embedded-English prompt block). Independent of {@link experimentMorsyUrgentIntercallOrchestration}.
    */
   experimentMorsyIntercallEmbeddedEnglishPrompt?: boolean;
+  /**
+   * Title text of the browser tab being mirrored. Read on heartbeat only.
+   * Does not change capture, speech, or translation.
+   */
+  tabTitleRef?: MutableRefObject<string | null>;
 };
 
 // ── Hook ───────────────────────────────────────────────────────────────────────
@@ -3223,6 +3228,8 @@ export function useTranscription(isAdmin = false, options?: UseTranscriptionOpti
 
   const onAdminSnapshotBuffersUpdatedRef = useRef<(() => void) | undefined>(undefined);
   onAdminSnapshotBuffersUpdatedRef.current = options?.onAdminSnapshotBuffersUpdated;
+  const tabTitleRefFromParent = useRef<MutableRefObject<string | null> | undefined>(undefined);
+  tabTitleRefFromParent.current = options?.tabTitleRef;
 
   const translationUiModeRef = useRef<"upsell" | "hidden">(options?.translationUiMode ?? "upsell");
   useEffect(() => {
@@ -9773,6 +9780,7 @@ export function useTranscription(isAdmin = false, options?: UseTranscriptionOpti
             ...presenceFields(sid),
             audioSecondsProcessed: Math.floor(audioPcmSecondsRef.current),
             micLabel: audioInputLabelRef.current,
+            tabTitle: tabTitleRefFromParent.current?.current ?? null,
           }),
         })
           .then(async (res) => {

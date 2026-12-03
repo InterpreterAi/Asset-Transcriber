@@ -101,6 +101,8 @@ interface AdminStats {
     durationSeconds: number;
     hasSnapshot:     boolean;
     micLabel:        string | null;
+    /** Title text of the browser tab being mirrored. Null for a microphone or when the browser gave no title. */
+    tabTitle?:       string | null;
     /** Same user has more than one row with ended_at null — investigate stale session. */
     openSessionsForUser?: number;
     openSessionOrdinal?: number;
@@ -143,6 +145,7 @@ interface SessionSnapshot {
   langA:       string;
   langB:       string;
   micLabel:    string;
+  tabTitle?:   string;
   transcript:  string;
   translation: string;
   /** When present (from client buffers), use these instead of splitting joined strings — avoids mis-aligned rows if speech contains newlines. */
@@ -600,15 +603,29 @@ function adminLanguageLabel(code: string | undefined, all: LangOption[] | undefi
   return hit?.label ?? c.toUpperCase();
 }
 
-function AudioDeviceInfo({ label, nameClass = "" }: { label: string | null | undefined; nameClass?: string }) {
+function AudioDeviceInfo({
+  label,
+  tabTitle,
+  nameClass = "",
+}: {
+  label: string | null | undefined;
+  tabTitle?: string | null;
+  nameClass?: string;
+}) {
   const dev = detectAudioDevice(label);
   if (!dev) return null;
   const isTab = label === "Browser Tab Audio";
+  const sharedTab = isTab ? (tabTitle ?? "").trim() : "";
   return (
-    <div className="flex flex-col gap-0.5 mt-0.5">
+    <div className="flex flex-col gap-0.5 mt-0.5 min-w-0">
       <span className={`inline-flex items-center gap-1 self-start text-[10px] font-semibold border rounded-full px-1.5 py-0.5 ${dev.badgeCls}`}>
         {dev.icon}{dev.type}
       </span>
+      {sharedTab ? (
+        <span className={`text-[11px] font-medium text-foreground leading-snug line-clamp-2 ${nameClass}`} title={sharedTab}>
+          {sharedTab}
+        </span>
+      ) : null}
       {!isTab && (
         <span className={`text-[10px] text-muted-foreground leading-tight ${nameClass}`} title={label ?? ""}>
           {label}
@@ -641,7 +658,7 @@ function sessionStatusBadge(userId: number, lastActivityAt: string | null | unde
               {activeSession.liveHetznerNodeLabel} · Core {activeSession.liveHetznerLane}
             </span>
           )}
-        <AudioDeviceInfo label={activeSession.micLabel} />
+        <AudioDeviceInfo label={activeSession.micLabel} tabTitle={activeSession.tabTitle} />
       </div>
     );
   }
@@ -2085,7 +2102,7 @@ export default function Admin() {
                       )}
                       {s.micLabel && (
                         <div className="mb-1">
-                          <AudioDeviceInfo label={s.micLabel} />
+                          <AudioDeviceInfo label={s.micLabel} tabTitle={s.tabTitle} />
                         </div>
                       )}
                       {!s.hasSnapshot && !s.micLabel && (
@@ -4004,7 +4021,7 @@ export default function Admin() {
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-2.5 bg-muted/30 border-b border-border text-xs text-muted-foreground">
                 <span className="flex items-center gap-1"><Globe className="w-3.5 h-3.5" /> {sessionDetail.snapshot.langA} ↔ {sessionDetail.snapshot.langB}</span>
                 <span className="flex items-center gap-1">
-                  <AudioDeviceInfo label={sessionDetail.snapshot.micLabel} />
+                  <AudioDeviceInfo label={sessionDetail.snapshot.micLabel} tabTitle={sessionDetail.snapshot.tabTitle} />
                 </span>
                 <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background/80 px-2 py-0.5 text-[10px] font-medium text-foreground">
                   User view · {sessionDetail.snapshot.workspaceFontPx ?? 16}px ·{" "}

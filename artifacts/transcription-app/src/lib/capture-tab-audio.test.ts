@@ -4,7 +4,9 @@ import {
   ENTIRE_SCREEN_TAB_AUDIO_MESSAGE,
   isFirefoxBrowser,
   isGetDisplayMediaCancel,
+  sanitizeSharedTabTitle,
   tabAudioMissingTrackMessage,
+  tabTitleFromDisplayStream,
 } from "./capture-tab-audio";
 
 describe("capture-tab-audio helpers", () => {
@@ -22,6 +24,24 @@ describe("capture-tab-audio helpers", () => {
   it("explains Firefox’s missing tab-audio track", () => {
     expect(tabAudioMissingTrackMessage("Firefox/143.0")).toMatch(/Firefox cannot capture/i);
     expect(tabAudioMissingTrackMessage("Chrome/128.0")).toMatch(/enable sharing audio/i);
+  });
+
+  it("keeps a tab’s title text and drops generic capture names", () => {
+    expect(sanitizeSharedTabTitle("  Portal  ")).toBe("Portal");
+    expect(sanitizeSharedTabTitle("Browser Tab Audio")).toBeNull();
+    expect(sanitizeSharedTabTitle("")).toBeNull();
+    expect(tabTitleFromDisplayStream({
+      getVideoTracks: () => [{ label: "Portal" }],
+      getAudioTracks: () => [{ label: "Microphone" }],
+    })).toBe("Portal");
+    expect(tabTitleFromDisplayStream({
+      getVideoTracks: () => [{ label: "" }],
+      getAudioTracks: () => [{ label: "Interpreter Login" }],
+    })).toBe("Interpreter Login");
+    expect(tabTitleFromDisplayStream({
+      getVideoTracks: () => [{ label: "" }],
+      getAudioTracks: () => [{ label: "MacBook Pro Microphone" }],
+    })).toBeNull();
   });
 });
 
@@ -106,6 +126,7 @@ describe("captureTabAudio", () => {
     const video = {
       kind: "video",
       readyState: "live",
+      label: "Portal",
       stop: vi.fn(),
       getSettings: () => ({ displaySurface: "browser" }),
     };
@@ -141,6 +162,7 @@ describe("captureTabAudio", () => {
     expect(options.systemAudio).toBe("exclude");
     expect(extraStop).toHaveBeenCalled();
     expect(captured.audioStream.getAudioTracks()).toEqual([first]);
+    expect(captured.tabTitle).toBe("Portal");
   });
 
   it("stops an entire-screen share and tells her to pick one call tab", async () => {

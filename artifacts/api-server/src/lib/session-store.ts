@@ -6,6 +6,8 @@ export interface SessionSnapshot {
   langA:       string;
   langB:       string;
   micLabel:    string;
+  /** Title text of the browser tab being mirrored. Absent for a microphone. */
+  tabTitle?:   string;
   transcript:  string;
   translation: string;
   /** Parallel rows per finalized segment (from client buffers). Preferred for admin UI so embedded newlines in speech do not split rows. */
@@ -26,6 +28,37 @@ export const sessionStore = new Map<number, SessionSnapshot>();
 export const LIVE_SESSION_HEARTBEAT_MS = 45_000;
 
 export const TAB_AUDIO_SNAPSHOT_LABEL = "Browser Tab Audio";
+
+const GENERIC_TAB_TITLES = new Set([
+  "screen",
+  "window",
+  "monitor",
+  "browser",
+  "tab",
+  "display",
+  "current tab",
+  "browser tab",
+  "tab audio",
+  "browser tab audio",
+  "web-contents-media-stream",
+]);
+
+export function isTabAudioMicLabel(label: string | null | undefined): boolean {
+  const l = (label ?? "").trim().toLowerCase();
+  return l === "browser tab audio" || l === "tab audio";
+}
+
+/** Keep a real tab title. Drop empty, generic, and internal capture names. */
+export function sanitizeSharedTabTitle(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const collapsed = raw.replace(/[\u0000-\u001F\u007F]/g, " ").replace(/\s+/g, " ").trim();
+  if (!collapsed) return null;
+  const clipped = collapsed.length > 160 ? collapsed.slice(0, 160).trim() : collapsed;
+  const lower = clipped.toLowerCase();
+  if (GENERIC_TAB_TITLES.has(lower)) return null;
+  if (lower.startsWith("web-contents-media-stream")) return null;
+  return clipped;
+}
 
 export function isPlaceholderAudioLabel(label: string | null | undefined): boolean {
   const l = (label ?? "").trim().toLowerCase();
@@ -56,13 +89,15 @@ export function liveSessionPresence(
   sessionId: number,
   lastActivityAt: Date | string | null | undefined,
   nowMs = Date.now(),
-): { hasSnapshot: boolean; micLabel: string | null } {
+): { hasSnapshot: boolean; micLabel: string | null; tabTitle: string | null } {
   const id = Number(sessionId);
   const snap = Number.isFinite(id) ? sessionStore.get(id) : undefined;
   const heartbeatFresh = isFreshSessionHeartbeat(lastActivityAt, nowMs);
+  const micLabel = realMicLabel(snap?.micLabel);
   return {
     hasSnapshot: Boolean(snap) || heartbeatFresh,
-    micLabel: realMicLabel(snap?.micLabel),
+    micLabel,
+    tabTitle: isTabAudioMicLabel(micLabel) ? (snap?.tabTitle ?? null) : null,
   };
 }
 
@@ -93,10 +128,34 @@ export function applyLiveSnapshotMicLabel(sessionId: number, micLabel: unknown):
   if (!Number.isFinite(id) || id <= 0 || !label) return;
   const prev = sessionStore.get(id);
   if (prev) {
-    if (prev.micLabel === label) return;
-    sessionStore.set(id, { ...prev, micLabel: label, updatedAt: Date.now() });
+    const clearTitle = !isTabAudioMicLabel(label) && Boolean(prev.tabTitle);
+    if (prev.micLabel === label && !clearTitle) return;
+    sessionStore.set(id, {
+      ...prev,
+      micLabel: label,
+      ...(clearTitle ? { tabTitle: undefined } : {}),
+      updatedAt: Date.now(),
+    });
     return;
   }
   ensureLiveSnapshot(id, { micLabel: label });
+}
+
+/**
+ * Heartbeat sends the shared tab's title separately from "Browser Tab Audio".
+ * `present` is false when an older client omitted the field — leave the stored title alone.
+ * A microphone session clears any title.
+ */
+export function applyLiveSnapshotTabTitle(sessionId: number, tabTitle: unknown, present: boolean): void {
+  if (!present) return;
+  const id = Number(sessionId);
+  if (!Number.isFinite(id) || id <= 0) return;
+  const prev = sessionStore.get(id);
+  if (!prev) return;
+  const next = isTabAudioMicLabel(prev.micLabel)
+    ? sanitizeSharedTabTitle(tabTitle) ?? undefined
+    : undefined;
+  if ((prev.tabTitle ?? undefined) === next) return;
+  sessionStore.set(id, { ...prev, tabTitle: next, updatedAt: Date.now() });
 }
 

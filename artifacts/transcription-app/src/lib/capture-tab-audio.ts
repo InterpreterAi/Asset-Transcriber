@@ -10,8 +10,52 @@
 export type TabAudioCapture = {
   audioStream: MediaStream;
   displayStream: MediaStream;
+  /** Words on the shared browser tab. No icon. Null when the browser does not provide a title. */
+  tabTitle: string | null;
   stop: () => void;
 };
+
+const GENERIC_TAB_TITLES = new Set([
+  "screen",
+  "window",
+  "monitor",
+  "browser",
+  "tab",
+  "display",
+  "current tab",
+  "browser tab",
+  "tab audio",
+  "browser tab audio",
+  "web-contents-media-stream",
+]);
+
+/** Keep a real tab title. Drop empty, generic, and internal capture names. */
+export function sanitizeSharedTabTitle(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const collapsed = raw.replace(/[\u0000-\u001F\u007F]/g, " ").replace(/\s+/g, " ").trim();
+  if (!collapsed) return null;
+  const clipped = collapsed.length > 160 ? collapsed.slice(0, 160).trim() : collapsed;
+  const lower = clipped.toLowerCase();
+  if (GENERIC_TAB_TITLES.has(lower)) return null;
+  if (lower.startsWith("web-contents-media-stream")) return null;
+  return clipped;
+}
+
+function looksLikeAudioDevice(label: string): boolean {
+  return /microphone|\bmic\b|airpod|headset|headphone|speaker|realtek|built-in|usb audio/i.test(label);
+}
+
+/** Chrome/Edge put `document.title` on the captured video track. The icon is not included. */
+export function tabTitleFromDisplayStream(stream: {
+  getVideoTracks?: () => Array<{ label?: string }>;
+  getAudioTracks?: () => Array<{ label?: string }>;
+}): string | null {
+  const fromVideo = sanitizeSharedTabTitle(stream.getVideoTracks?.()[0]?.label);
+  if (fromVideo) return fromVideo;
+  const fromAudio = sanitizeSharedTabTitle(stream.getAudioTracks?.()[0]?.label);
+  if (!fromAudio || looksLikeAudioDevice(fromAudio)) return null;
+  return fromAudio;
+}
 
 export function isFirefoxBrowser(userAgent = typeof navigator === "undefined" ? "" : navigator.userAgent): boolean {
   return /firefox/i.test(userAgent) && !/seamonkey/i.test(userAgent);
@@ -124,6 +168,7 @@ export async function captureTabAudio(): Promise<TabAudioCapture> {
   // builds) also ends the audio track, so Start appears to capture nothing.
   const releaseVideo = keepDisplayVideoAlive(displayStream);
   const audioStream = new MediaStream([audioTrack!]);
+  const tabTitle = tabTitleFromDisplayStream(displayStream);
 
   const stop = () => {
     releaseVideo();
@@ -131,5 +176,5 @@ export async function captureTabAudio(): Promise<TabAudioCapture> {
     audioStream.getTracks().forEach((t) => t.stop());
   };
 
-  return { audioStream, displayStream, stop };
+  return { audioStream, displayStream, tabTitle, stop };
 }

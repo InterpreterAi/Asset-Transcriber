@@ -50,7 +50,14 @@ import { runTrialHetznerCleanTranslation } from "../lib/trial-hetzner-clean-tran
 import { runMorsyChunkV2Translation } from "../lib/morsy-chunk-translation-v2.js";
 import { applyInterpreterPhrasePretranslate } from "../lib/interpreter-phrase-pretranslate.js";
 import { logger } from "../lib/logger.js";
-import { sessionStore, ensureLiveSnapshot, applyLiveSnapshotMicLabel } from "../lib/session-store.js";
+import {
+  sessionStore,
+  ensureLiveSnapshot,
+  applyLiveSnapshotMicLabel,
+  applyLiveSnapshotTabTitle,
+  isTabAudioMicLabel,
+  sanitizeSharedTabTitle,
+} from "../lib/session-store.js";
 import {
   presenceKeyFromBody,
   sessionPresenceKey,
@@ -1432,13 +1439,17 @@ router.post("/session/start", requireAuth, async (req, res) => {
 // Frontend calls this every 30 s while recording to keep the session alive.
 // Without a heartbeat the session is considered stale after STALE_SESSION_MS.
 router.post("/session/heartbeat", async (req, res) => {
-  const { sessionId, audioSecondsProcessed: rawAudio, micLabel: rawMicLabel } = (req.body ?? {}) as {
+  const heartbeatBody = (req.body ?? {}) as {
     sessionId?: number;
     /** Cumulative PCM seconds sent to Soniox this session (client-measured). */
     audioSecondsProcessed?: number;
     /** "Browser Tab Audio" or a microphone device label. */
     micLabel?: string;
+    /** Title text of the mirrored browser tab. Null on a microphone. */
+    tabTitle?: unknown;
   };
+  const { sessionId, audioSecondsProcessed: rawAudio, micLabel: rawMicLabel } = heartbeatBody;
+  const hasTabTitle = req.body != null && typeof req.body === "object" && "tabTitle" in req.body;
   if (!sessionId) { res.status(400).json({ error: "sessionId required" }); return; }
 
   const presenceKey = presenceKeyFromBody(req.body);
@@ -1475,6 +1486,7 @@ router.post("/session/heartbeat", async (req, res) => {
 
   ensureLiveSnapshot(sessionId);
   applyLiveSnapshotMicLabel(sessionId, rawMicLabel);
+  applyLiveSnapshotTabTitle(sessionId, heartbeatBody.tabTitle, hasTabTitle);
 
   // Soniox X sends client wall-clock from startTimeRef; a remount after deploy resets
   // that ref while sessions.started_at stays correct — floor billable to server wall.
@@ -1595,6 +1607,7 @@ router.put("/session/snapshot", async (req, res) => {
     langA?: string;
     langB?: string;
     micLabel?: string;
+    tabTitle?: unknown;
     transcript?: string;
     translation?: string;
     transcriptLines?: unknown;
@@ -1685,11 +1698,18 @@ router.put("/session/snapshot", async (req, res) => {
       ? layoutRaw
       : prevSnap?.layoutMode;
 
+  const storedMic = micLabel ?? prevSnap?.micLabel ?? "Microphone";
+  const hasTabTitle = Object.prototype.hasOwnProperty.call(body, "tabTitle");
+  const storedTabTitle = isTabAudioMicLabel(storedMic)
+    ? (hasTabTitle ? sanitizeSharedTabTitle(body.tabTitle) ?? undefined : prevSnap?.tabTitle)
+    : undefined;
+
   // Update in-memory snapshot (admin-visible only, never persisted).
   sessionStore.set(sessionId, {
     langA,
     langB,
     micLabel: micLabel ?? "Microphone",
+    ...(storedTabTitle ? { tabTitle: storedTabTitle } : {}),
     transcript: transcript ?? "",
     translation: translation ?? "",
     ...(transcriptLines && transcriptLines.length > 0 ? { transcriptLines } : {}),
