@@ -23,7 +23,9 @@ import {
   paddleApiKeyKind,
   paddleApiKeyLooksLikeClientToken,
   paddleCanceledAccessStillActive,
+  paddleManagementUrlFromSubscription,
   paddleTransactionBelongsToUser,
+  pickPaddlePortalUrl,
   verifyPaddleSignature,
 } from "./paddle-verify.js";
 
@@ -479,14 +481,57 @@ export async function createPaddleCheckoutTransaction(opts: {
   return { checkoutUrl, transactionId };
 }
 
-export async function createPaddlePortalUrl(customerId: string): Promise<string> {
-  const json = await paddleFetch<{ data?: { urls?: { general?: { overview?: string } } } }>(
+export async function createPaddlePortalUrl(customerId: string, subscriptionId?: string | null): Promise<string> {
+  const sub = (subscriptionId ?? "").trim();
+  const body = sub.startsWith("sub_") ? { subscription_ids: [sub] } : {};
+  const json = await paddleFetch(
     `/customers/${encodeURIComponent(customerId)}/portal-sessions`,
-    { method: "POST", body: JSON.stringify({}) },
+    { method: "POST", body: JSON.stringify(body) },
   );
-  const url = json.data?.urls?.general?.overview ?? "";
+  const url = pickPaddlePortalUrl(json);
   if (!url) throw new PaddleApiError("Paddle portal URL missing", 502, json);
   return url;
+}
+
+/**
+ * Open the card / billing page for a paid Paddle subscriber.
+ * Portal session first (signed in). If that fails, the subscription's payment-method link.
+ * Plan name does not matter — Basic, Professional, Soniox X, and the default stack all use this.
+ */
+export async function resolvePaddleBillingUrl(opts: {
+  customerId?: string | null;
+  subscriptionId?: string | null;
+}): Promise<string> {
+  const customerId = (opts.customerId ?? "").trim();
+  const subscriptionId = (opts.subscriptionId ?? "").trim();
+  let portalError: unknown = null;
+
+  if (customerId.startsWith("ctm_")) {
+    try {
+      return await createPaddlePortalUrl(customerId, subscriptionId);
+    } catch (err) {
+      portalError = err;
+      logger.warn({ err, customerId, subscriptionId }, "Paddle portal session failed; trying subscription management URL");
+    }
+  }
+
+  if (subscriptionId.startsWith("sub_")) {
+    try {
+      const sub = await fetchPaddleSubscription(subscriptionId);
+      const management = paddleManagementUrlFromSubscription(sub);
+      if (management) return management;
+      const recovered = extractPaddleCustomerId(sub);
+      if (recovered.startsWith("ctm_") && recovered !== customerId) {
+        return await createPaddlePortalUrl(recovered, subscriptionId);
+      }
+    } catch (err) {
+      logger.warn({ err, subscriptionId }, "Paddle subscription management URL failed");
+      if (!portalError) portalError = err;
+    }
+  }
+
+  if (portalError) throw portalError;
+  throw new PaddleApiError("No Paddle billing link for this account", 404);
 }
 
 export async function listPaddleCustomerInvoices(customerId: string): Promise<

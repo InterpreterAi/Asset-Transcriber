@@ -17,7 +17,9 @@ import {
   paddleApiKeyKind,
   paddleApiKeyLooksLikeClientToken,
   paddleCanceledAccessStillActive,
+  paddleManagementUrlFromSubscription,
   paddleTransactionBelongsToUser,
+  pickPaddlePortalUrl,
   verifyPaddleSignature,
 } from "./paddle-verify.js";
 
@@ -161,6 +163,52 @@ describe("Paddle webhook CIDR + signature", () => {
     const staleTs = String(Math.floor(Date.now() / 1000) - 400);
     const stale = createHmac("sha256", secret).update(`${staleTs}:${raw}`).digest("hex");
     assert.equal(verifyPaddleSignature(raw, `ts=${staleTs};h1=${stale}`, secret), false);
+  });
+});
+
+describe("Paddle billing links", () => {
+  it("uses the portal overview so the customer can see their card", () => {
+    assert.equal(
+      pickPaddlePortalUrl({
+        data: {
+          urls: {
+            general: { overview: "https://customer-portal.paddle.com/cpl_123?action=overview" },
+            subscriptions: [
+              { update_subscription_payment_method: "https://customer-portal.paddle.com/cpl_123?action=update" },
+            ],
+          },
+        },
+      }),
+      "https://customer-portal.paddle.com/cpl_123?action=overview",
+    );
+  });
+
+  it("falls back to the payment-method link when overview is missing", () => {
+    assert.equal(
+      pickPaddlePortalUrl({
+        data: {
+          urls: {
+            subscriptions: [
+              { update_subscription_payment_method: "https://customer-portal.paddle.com/cpl_123?action=update" },
+            ],
+          },
+        },
+      }),
+      "https://customer-portal.paddle.com/cpl_123?action=update",
+    );
+  });
+
+  it("reads the card link from a subscription when the portal session fails", () => {
+    assert.equal(
+      paddleManagementUrlFromSubscription({
+        id: "sub_123",
+        management_urls: {
+          update_payment_method: "https://customer-portal.paddle.com/cpl_123?action=update_payment",
+          cancel: "https://customer-portal.paddle.com/cpl_123?action=cancel",
+        },
+      }),
+      "https://customer-portal.paddle.com/cpl_123?action=update_payment",
+    );
   });
 });
 

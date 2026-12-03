@@ -6,8 +6,8 @@ import {
   PaddleApiError,
   applyVerifiedPaddleTransaction,
   createPaddleCheckoutTransaction,
-  createPaddlePortalUrl,
   fetchPaddleTransaction,
+  resolvePaddleBillingUrl,
   paddleApiBase,
   paddleApiCredentialKind,
   paddleCheckoutEnabled,
@@ -158,11 +158,14 @@ router.post("/paddle-portal", requireAuth, async (req: any, res) => {
   try {
     const userId = Number(req.session.userId);
     const [user] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
-    if (!user?.paddleCustomerId) {
+    if (!user?.paddleCustomerId && !user?.paddleSubscriptionId) {
       res.status(400).json({ error: "No Paddle billing profile found" });
       return;
     }
-    const url = await createPaddlePortalUrl(user.paddleCustomerId);
+    const url = await resolvePaddleBillingUrl({
+      customerId: user.paddleCustomerId,
+      subscriptionId: user.paddleSubscriptionId,
+    });
     res.json({ url, provider: "paddle" });
   } catch (err) {
     logger.error({ err }, "POST /api/payments/paddle-portal failed");

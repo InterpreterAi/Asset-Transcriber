@@ -772,21 +772,29 @@ router.post("/manage-billing", requireAuth, async (req: any, res) => {
       return;
     }
 
-    // Prefer Paddle customer portal (payment method, invoices, cancel, plan updates).
-    if (user.paddleCustomerId) {
-      const { createPaddlePortalUrl } = await import("../lib/paddle.js");
-      const url = await createPaddlePortalUrl(user.paddleCustomerId);
-      res.json({
-        url,
-        provider: "paddle" as const,
-        capabilities: {
-          updatePaymentMethod: true,
-          viewInvoices: true,
-          changePlan: true,
-          cancel: true,
-        },
-      });
-      return;
+    // Paddle card billing — any paid plan (Soniox X or the default stack).
+    if (user.paddleCustomerId || user.paddleSubscriptionId) {
+      try {
+        const { resolvePaddleBillingUrl } = await import("../lib/paddle.js");
+        const url = await resolvePaddleBillingUrl({
+          customerId: user.paddleCustomerId,
+          subscriptionId: user.paddleSubscriptionId,
+        });
+        res.json({
+          url,
+          provider: "paddle" as const,
+          capabilities: {
+            updatePaymentMethod: true,
+            viewInvoices: true,
+            changePlan: true,
+            cancel: true,
+          },
+        });
+        return;
+      } catch (err) {
+        if (!user.paypalSubscriptionId && !user.stripeCustomerId) throw err;
+        logger.warn({ err, userId }, "Paddle billing link failed; opening the other payment method");
+      }
     }
 
     // PayPal subscribers — Autopay manage URL (change method / cancel on PayPal).

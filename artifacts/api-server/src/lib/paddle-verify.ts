@@ -46,6 +46,38 @@ export function extractPaddleCustomerId(data: unknown): string {
   return typeof rec.customer_id === "string" ? rec.customer_id.trim() : "";
 }
 
+function firstHttpUrl(value: unknown): string {
+  return typeof value === "string" && /^https?:\/\//i.test(value.trim()) ? value.trim() : "";
+}
+
+/**
+ * Authenticated Paddle portal links from POST /customers/{id}/portal-sessions.
+ * Overview shows the card, invoices, and plan. Payment-method deep link is the fallback.
+ */
+export function pickPaddlePortalUrl(payload: unknown): string {
+  const data = asRecord(asRecord(payload).data ?? payload);
+  const urls = asRecord(data.urls);
+  const general = asRecord(urls.general);
+  const overview = firstHttpUrl(general.overview);
+  if (overview) return overview;
+  const subscriptions = Array.isArray(urls.subscriptions) ? urls.subscriptions : [];
+  for (const row of subscriptions) {
+    const sub = asRecord(row);
+    const payment = firstHttpUrl(sub.update_subscription_payment_method);
+    if (payment) return payment;
+    const view = firstHttpUrl(sub.view_subscription);
+    if (view) return view;
+  }
+  return "";
+}
+
+/** Card update link on a Paddle subscription when the portal session cannot be created. */
+export function paddleManagementUrlFromSubscription(data: unknown): string {
+  const rec = asRecord(data);
+  const management = asRecord(rec.management_urls);
+  return firstHttpUrl(management.update_payment_method) || firstHttpUrl(management.cancel);
+}
+
 export function extractPaddleSubscriptionId(data: unknown): string {
   const rec = asRecord(data);
   if (typeof rec.subscription_id === "string" && rec.subscription_id.trim()) return rec.subscription_id.trim();
