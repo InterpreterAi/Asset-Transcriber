@@ -88,6 +88,13 @@ export default function useSonioxClient({
   const acceptResultsRef = useRef(false);
   /** True after the user presses Stop, so a normal close is not reported as a drop. */
   const userStopRef = useRef(false);
+  /** Last start() config, so a dropped socket can reopen on the same call. */
+  const sessionArgsRef = useRef<Parameters<SonioxClient["start"]>[0] | null>(null);
+  const reconnectingRef = useRef(false);
+  const reconnectAttemptRef = useRef(0);
+  const lastReopenAtRef = useRef(0);
+  const retryTimerRef = useRef<number | null>(null);
+  const [reconnecting, setReconnecting] = useState(false);
 
   const cancelTokenFlush = useCallback(() => {
     if (flushRafRef.current == null) return;
@@ -116,6 +123,74 @@ export default function useSonioxClient({
     setNonFinalTokens([]);
   }, [cancelTokenFlush]);
 
+  const clearReconnectTimer = useCallback(() => {
+    if (retryTimerRef.current == null) return;
+    window.clearTimeout(retryTimerRef.current);
+    retryTimerRef.current = null;
+  }, []);
+
+  const reopenDroppedSocket = useCallback(() => {
+    if (userStopRef.current || reconnectingRef.current) return;
+    const args = sessionArgsRef.current;
+    const client = sonioxClient.current;
+    if (!args || !client) return;
+    const stream = args.stream;
+    if (stream && !stream.getAudioTracks().some((track) => track.readyState === "live")) return;
+
+    const since = Date.now() - lastReopenAtRef.current;
+    const gap = reconnectAttemptRef.current === 0
+      ? 0
+      : Math.min(30_000, 1000 * 2 ** Math.min(reconnectAttemptRef.current, 5));
+    if (since < gap) {
+      if (retryTimerRef.current == null) {
+        retryTimerRef.current = window.setTimeout(() => {
+          retryTimerRef.current = null;
+          reopenDroppedSocket();
+        }, gap - since);
+      }
+      return;
+    }
+
+    lastReopenAtRef.current = Date.now();
+    reconnectAttemptRef.current += 1;
+    reconnectingRef.current = true;
+    setReconnecting(true);
+    acceptResultsRef.current = true;
+    // Drop the key from the first Start so the next socket gets a fresh one.
+    pendingStartKeyRef.current = null;
+    setError(null);
+
+    try {
+      if (isActiveState(client.state)) client.cancel();
+      void client.start(args).then(() => {
+        reconnectingRef.current = false;
+        setReconnecting(false);
+        const attempt = reconnectAttemptRef.current;
+        window.setTimeout(() => {
+          const live = sonioxClient.current;
+          if (!userStopRef.current && live && isActiveState(live.state) && reconnectAttemptRef.current === attempt) {
+            reconnectAttemptRef.current = 0;
+          }
+        }, 20_000);
+      }).catch(() => {
+        reconnectingRef.current = false;
+        if (userStopRef.current || !sessionArgsRef.current) {
+          setReconnecting(false);
+          return;
+        }
+        clearReconnectTimer();
+        const delay = Math.min(30_000, 1000 * 2 ** Math.min(reconnectAttemptRef.current, 5));
+        retryTimerRef.current = window.setTimeout(() => {
+          retryTimerRef.current = null;
+          reopenDroppedSocket();
+        }, delay);
+      });
+    } catch {
+      reconnectingRef.current = false;
+      setReconnecting(false);
+    }
+  }, [clearReconnectTimer]);
+
   const startTranscription = useCallback(async (startOptions?: TrialSonioxXStartOptions) => {
     const client = sonioxClient.current;
     // A previous Stop can sit in Finishing forever if Soniox never sends
@@ -124,6 +199,8 @@ export default function useSonioxClient({
     if (client && isActiveState(client.state)) client.cancel();
     userStopRef.current = false;
     acceptResultsRef.current = true;
+    reconnectAttemptRef.current = 0;
+    clearReconnectTimer();
     wipeTokens();
     setError(null);
     pendingStartKeyRef.current = startOptions?.apiKey?.trim() || null;
@@ -133,7 +210,7 @@ export default function useSonioxClient({
     // one-way or two-way.
     // Official examples turn endpoint detection on so a pause finalizes the
     // current original AND its translation before the next utterance starts.
-    await sonioxClient.current?.start({
+    const startArgs: Parameters<SonioxClient["start"]>[0] = {
       model: "stt-rt-v6",
       enableLanguageIdentification: true,
       enableSpeakerDiarization: true,
@@ -151,7 +228,11 @@ export default function useSonioxClient({
         ? { audioConstraints: startOptions.audioConstraints }
         : {}),
 
-      onFinished: onFinished,
+      onFinished: () => {
+        onFinished?.();
+        // Soniox ended the socket. The call is still live, so open another one.
+        if (!userStopRef.current) reopenDroppedSocket();
+      },
       onStarted: onStarted,
 
       onError: (
@@ -159,6 +240,11 @@ export default function useSonioxClient({
         message: string,
         errorCode: number | undefined,
       ) => {
+        // A blip on a live call reopens the socket. Stop is the only thing that ends it.
+        if (!userStopRef.current && sessionArgsRef.current && status !== "get_user_media_failed") {
+          reopenDroppedSocket();
+          return;
+        }
         setError({ status, message, errorCode });
       },
 
@@ -193,8 +279,10 @@ export default function useSonioxClient({
         nonFinalRef.current = newNonFinalTokens;
         scheduleTokenFlush();
       },
-    });
-  }, [context, languageHints, languageHintsStrict, onFinished, onStarted, scheduleTokenFlush, translationConfig, wipeTokens]);
+    };
+    sessionArgsRef.current = startArgs;
+    await sonioxClient.current?.start(startArgs);
+  }, [clearReconnectTimer, context, languageHints, languageHintsStrict, onFinished, onStarted, reopenDroppedSocket, scheduleTokenFlush, translationConfig, wipeTokens]);
 
   const stopTranscription = useCallback((opts?: { preserveTokens?: boolean; immediate?: boolean }) => {
     // Match Chuck v2: wipe the transcript as soon as Stop is pressed — not on the
@@ -202,6 +290,10 @@ export default function useSonioxClient({
     // Admin inactivity / max-session auto-stop may preserveTokens so the transcript stays.
     acceptResultsRef.current = false;
     userStopRef.current = true;
+    sessionArgsRef.current = null;
+    reconnectingRef.current = false;
+    setReconnecting(false);
+    clearReconnectTimer();
     if (!opts?.preserveTokens) wipeTokens();
     const client = sonioxClient.current;
     // Manual Stop must not wait for Soniox `finished`. stop() sits in
@@ -219,7 +311,7 @@ export default function useSonioxClient({
     } else {
       client?.stop();
     }
-  }, [wipeTokens]);
+  }, [clearReconnectTimer, wipeTokens]);
 
   const clearTokens = useCallback(() => {
     acceptResultsRef.current = false;
@@ -232,20 +324,16 @@ export default function useSonioxClient({
       const ws = client?._websocket;
       if (!client || !ws || !isActiveState(client.state) || userStopRef.current) return;
       if (ws.readyState !== WebSocket.CLOSING && ws.readyState !== WebSocket.CLOSED) return;
-      acceptResultsRef.current = false;
-      client.cancel();
-      setError({
-        status: "websocket_error",
-        message: "Transcription disconnected. Press Start to continue.",
-        errorCode: undefined,
-      });
+      // The call is still going. Reopen the socket instead of ending the session.
+      reopenDroppedSocket();
     }, 2000);
     return () => {
       window.clearInterval(watch);
+      clearReconnectTimer();
       cancelTokenFlush();
       sonioxClient.current?.cancel();
     };
-  }, [cancelTokenFlush]);
+  }, [cancelTokenFlush, clearReconnectTimer, reopenDroppedSocket]);
 
   return {
     startTranscription,
@@ -255,5 +343,6 @@ export default function useSonioxClient({
     finalTokens,
     nonFinalTokens,
     error,
+    reconnecting,
   };
 }

@@ -634,6 +634,7 @@ export default function TrialSonioxXWorkspace() {
     stopTranscription,
     clearTokens,
     error,
+    reconnecting,
   } = useSonioxClient({
     apiKey: fetchTempApiKey,
     translationConfig,
@@ -648,7 +649,7 @@ export default function TrialSonioxXWorkspace() {
     },
   });
 
-  const recording = isActiveState(state);
+  const recording = isActiveState(state) || reconnecting;
   const wsDark = workspaceTheme === "dark";
 
   useEffect(() => {
@@ -814,12 +815,13 @@ export default function TrialSonioxXWorkspace() {
 
   useEffect(() => {
     if (state !== "Error" && state !== "Canceled") return;
-    if (startingRef.current || expectCancelRef.current) return;
+    // A dropped socket reopens on the same call. That cancel is not the end of the session.
+    if (startingRef.current || expectCancelRef.current || reconnecting) return;
     stopOwnedMic();
     releaseTabShare();
     if (!sessionIdRef.current) return;
     void closeBillingSession();
-  }, [state, closeBillingSession, releaseTabShare, stopOwnedMic]);
+  }, [state, reconnecting, closeBillingSession, releaseTabShare, stopOwnedMic]);
 
   useEffect(() => {
     return () => {
