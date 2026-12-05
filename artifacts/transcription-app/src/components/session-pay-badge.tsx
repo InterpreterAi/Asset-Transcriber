@@ -3,6 +3,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { cn } from "@/lib/utils";
 
 const STORAGE_KEY = "interpreterai-session-pay-rate";
+const SEEN_KEY = "interpreterai-session-pay-seen";
 
 type PayUnit = "hour" | "minute";
 
@@ -13,7 +14,7 @@ type PayRate = {
   unit: PayUnit;
 };
 
-const DEFAULT_RATE: PayRate = { currency: "USD", amount: null, unit: "hour" };
+const DEFAULT_RATE: PayRate = { currency: "USD", amount: null, unit: "minute" };
 
 const PINNED_CURRENCIES = ["USD", "EUR", "GBP", "CAD", "AUD", "NZD", "CHF", "JPY", "CNY", "INR", "AED", "SAR", "MXN", "BRL"];
 
@@ -43,7 +44,7 @@ function readRate(): PayRate {
     const amount = typeof parsed.amount === "number" && Number.isFinite(parsed.amount) && parsed.amount > 0
       ? parsed.amount
       : null;
-    const unit: PayUnit = parsed.unit === "minute" ? "minute" : "hour";
+    const unit: PayUnit = parsed.unit === "hour" ? "hour" : "minute";
     return { currency, amount, unit };
   } catch {
     return DEFAULT_RATE;
@@ -92,8 +93,15 @@ export function SessionPayBadge({
   const [open, setOpen] = useState(false);
   const [draftAmount, setDraftAmount] = useState("");
   const [draftCurrency, setDraftCurrency] = useState("USD");
-  const [draftUnit, setDraftUnit] = useState<PayUnit>("hour");
+  const [draftUnit, setDraftUnit] = useState<PayUnit>("minute");
   const [query, setQuery] = useState("");
+  const [seen, setSeen] = useState(() => {
+    try {
+      return localStorage.getItem(SEEN_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
 
   useEffect(() => {
     const saved = readRate();
@@ -101,6 +109,7 @@ export function SessionPayBadge({
     setDraftCurrency(saved.currency);
     setDraftUnit(saved.unit);
     setDraftAmount(saved.amount == null ? "" : String(saved.amount));
+    setSeen(localStorage.getItem(SEEN_KEY) === "1");
   }, []);
 
   const currencies = useMemo(() => currencyCodes(), []);
@@ -127,6 +136,10 @@ export function SessionPayBadge({
       setDraftUnit(rate.unit);
       setDraftAmount(rate.amount == null ? "" : String(rate.amount));
       setQuery("");
+      if (!seen) {
+        localStorage.setItem(SEEN_KEY, "1");
+        setSeen(true);
+      }
     }
     setOpen(next);
   }
@@ -148,19 +161,27 @@ export function SessionPayBadge({
         <button
           type="button"
           className={cn(
-            "shrink-0 font-semibold tabular-nums border-l pl-1.5 ml-0.5 hover:text-foreground",
-            wsDark ? "border-white/15" : "border-border",
+            "shrink-0 inline-flex items-center gap-1 font-semibold tabular-nums border-l pl-1.5 ml-0.5",
+            wsDark ? "border-white/15 text-blue-400 hover:text-blue-300" : "border-border text-blue-600 hover:text-blue-700",
           )}
           title={configured ? "Your pay for today's hours. Click to change the rate." : "Set what you get paid"}
           aria-label={configured ? `Pay so far ${label}` : "Set your pay rate"}
         >
-          {label}
+          <span>{label}</span>
+          {!seen && (
+            <span className="rounded-full bg-blue-600 px-1 py-px text-[8px] font-bold uppercase leading-none tracking-wide text-white">
+              New
+            </span>
+          )}
         </button>
       </PopoverTrigger>
       <PopoverContent
         align="end"
+        side="bottom"
+        sideOffset={8}
+        collisionPadding={12}
         className={cn(
-          "w-72 p-3",
+          "w-[280px] p-3",
           wsDark && "border-white/10 bg-zinc-900 text-zinc-100",
         )}
       >
@@ -199,35 +220,38 @@ export function SessionPayBadge({
             </button>
           ))}
         </div>
+        <label className="block text-[11px] font-medium text-muted-foreground mb-1">Amount</label>
         <div className="flex items-center gap-1.5">
-          <span className="text-sm font-semibold w-6 text-center">{currencySymbol(draftCurrency)}</span>
+          <span className="text-sm font-semibold w-6 shrink-0 text-center text-blue-500">{currencySymbol(draftCurrency)}</span>
           <input
             inputMode="decimal"
             value={draftAmount}
             onChange={(e) => setDraftAmount(e.target.value.replace(/[^0-9.]/g, ""))}
             placeholder="0"
             className={cn(
-              "flex-1 rounded-md border px-2 py-1 text-sm tabular-nums bg-transparent",
+              "min-w-0 flex-1 rounded-md border px-2 py-1.5 text-sm tabular-nums bg-transparent",
               wsDark ? "border-white/15" : "border-border",
             )}
           />
-          <div className={cn("flex rounded-md border overflow-hidden", wsDark ? "border-white/15" : "border-border")}>
-            {(["hour", "minute"] as const).map((unit) => (
-              <button
-                key={unit}
-                type="button"
-                onClick={() => setDraftUnit(unit)}
-                className={cn(
-                  "px-2 py-1 text-[11px] font-medium",
-                  draftUnit === unit
-                    ? "bg-emerald-600 text-white"
-                    : wsDark ? "text-zinc-300" : "text-muted-foreground",
-                )}
-              >
-                {unit === "hour" ? "Per hour" : "Per min"}
-              </button>
-            ))}
-          </div>
+        </div>
+        <div className="mt-2 grid grid-cols-2 gap-1.5">
+          {(["minute", "hour"] as const).map((unit) => (
+            <button
+              key={unit}
+              type="button"
+              onClick={() => setDraftUnit(unit)}
+              className={cn(
+                "rounded-md border px-2 py-1.5 text-xs font-medium",
+                draftUnit === unit
+                  ? "border-blue-600 bg-blue-600 text-white"
+                  : wsDark
+                    ? "border-white/15 text-zinc-200"
+                    : "border-border text-foreground",
+              )}
+            >
+              {unit === "minute" ? "Per min" : "Per hour"}
+            </button>
+          ))}
         </div>
         <p className="text-[11px] text-muted-foreground mt-2">
           {draftPreview
