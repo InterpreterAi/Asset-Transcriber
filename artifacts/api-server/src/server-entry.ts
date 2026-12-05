@@ -240,6 +240,9 @@ async function migrateSchemaOnce() {
       await run(
         `ALTER TABLE users ADD COLUMN IF NOT EXISTS account_deleted_at TIMESTAMP`,
       );
+      await run(`ALTER TABLE users ADD COLUMN IF NOT EXISTS session_pay_currency TEXT`);
+      await run(`ALTER TABLE users ADD COLUMN IF NOT EXISTS session_pay_amount REAL`);
+      await run(`ALTER TABLE users ADD COLUMN IF NOT EXISTS session_pay_unit TEXT`);
 
       await run(`
         CREATE TABLE IF NOT EXISTS admin_activity_events (

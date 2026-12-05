@@ -124,6 +124,12 @@ export interface AdminUser {
   totalShares: number;
   lastActivityAt?: string | null;
   createdAt: string;
+  /** Personal workspace pay currency (ISO 4217). Null until they save an amount. */
+  sessionPayCurrency?: string | null;
+  /** Personal workspace pay amount per minute or per hour. Not an InterpreterAI charge. */
+  sessionPayAmount?: number | null;
+  /** Whether sessionPayAmount is per minute or per hour. */
+  sessionPayUnit?: "minute" | "hour" | null;
   /** Largest number of distinct accounts that share a successful-login IP with this user (1 = no other account on the same IP in login history).
    */
   sharedLoginIpMaxAccounts: number;

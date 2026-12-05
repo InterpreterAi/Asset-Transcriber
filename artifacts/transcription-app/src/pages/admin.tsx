@@ -121,6 +121,10 @@ interface AdminStats {
     minutesUsedToday?: number;
     /** Daily cap in minutes (admin live cards). */
     dailyLimitMinutes?: number;
+    /** Personal pay rate they saved in the workspace. Null until they set an amount. */
+    sessionPayCurrency?: string | null;
+    sessionPayAmount?: number | null;
+    sessionPayUnit?: "minute" | "hour" | null;
   }[];
   /** Populated with /stats and fast /active-sessions polls. */
   liveSessionSummary?: {
@@ -441,6 +445,46 @@ interface AdminInvoiceRow {
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
+function payConfigured(row: {
+  sessionPayAmount?: number | null;
+  sessionPayCurrency?: string | null;
+  sessionPayUnit?: string | null;
+}): row is { sessionPayAmount: number; sessionPayCurrency: string; sessionPayUnit: "minute" | "hour" } {
+  return (
+    typeof row.sessionPayAmount === "number" &&
+    row.sessionPayAmount > 0 &&
+    typeof row.sessionPayCurrency === "string" &&
+    (row.sessionPayUnit === "minute" || row.sessionPayUnit === "hour")
+  );
+}
+
+function payEarnings(minutes: number, amount: number, unit: "minute" | "hour"): number {
+  const used = Math.max(0, Number(minutes) || 0);
+  return unit === "minute" ? used * amount : (used / 60) * amount;
+}
+
+function formatUserMoney(amount: number, currency: string): string {
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: "currency",
+      currency,
+      maximumFractionDigits: 2,
+    }).format(amount);
+  } catch {
+    return `${currency} ${amount.toFixed(2)}`;
+  }
+}
+
+function payRateLabel(row: {
+  sessionPayAmount?: number | null;
+  sessionPayCurrency?: string | null;
+  sessionPayUnit?: string | null;
+}): string | null {
+  if (!payConfigured(row)) return null;
+  const unit = row.sessionPayUnit === "hour" ? "hr" : "min";
+  return `${formatUserMoney(row.sessionPayAmount, row.sessionPayCurrency)}/${unit}`;
+}
+
 function fmtMoney(n: number) {
   if (!Number.isFinite(n)) return "$0.00";
   if (n === 0) return "$0.00";
@@ -1100,7 +1144,7 @@ export default function Admin() {
   };
 
   // ── Users tab state ───────────────────────────────────────────────────────
-  const [userFilter,     setUserFilter]     = useState<"all" | "trial" | "paying" | "inactive" | "high" | "dupIp">("all");
+  const [userFilter,     setUserFilter]     = useState<"all" | "trial" | "paying" | "inactive" | "high" | "dupIp" | "pay">("all");
   const [userSearch,     setUserSearch]     = useState("");
   const [lastSeenFilter, setLastSeenFilter] = useState("");
   const [newUsersFilter, setNewUsersFilter] = useState("");
@@ -1576,6 +1620,7 @@ export default function Admin() {
       if (userFilter === "inactive") return !u.lastActivityAt || differenceInDays(new Date(), new Date(u.lastActivityAt)) >= 7;
       if (userFilter === "high")     return u.minutesUsedToday >= 60;
       if (userFilter === "dupIp")    return (u.sharedLoginIpMaxAccounts ?? 1) >= 2;
+      if (userFilter === "pay")      return payConfigured(u);
       return true;
     })
     .filter(u => {
@@ -1621,6 +1666,7 @@ export default function Admin() {
     inactive: allUsers.filter(u => !u.lastActivityAt || differenceInDays(new Date(), new Date(u.lastActivityAt)) >= 7).length,
     high:     allUsers.filter(u => u.minutesUsedToday >= 60).length,
     dupIp:    allUsers.filter(u => (u.sharedLoginIpMaxAccounts ?? 1) >= 2).length,
+    pay:      allUsers.filter(u => payConfigured(u)).length,
   };
 
   // ── Render ─────────────────────────────────────────────────────────────────
@@ -2010,6 +2056,14 @@ export default function Admin() {
                       <div className="flex items-center gap-2 mb-2 flex-wrap">
                         <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse flex-shrink-0" />
                         <span className="font-semibold text-sm truncate">{s.username}</span>
+                        {payRateLabel(s) && (
+                          <span
+                            className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-blue-600 text-white flex-shrink-0"
+                            title="Their own pay rate, saved from the workspace"
+                          >
+                            {payRateLabel(s)}
+                          </span>
+                        )}
                         <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-red-100 text-red-700 dark:bg-red-500/15 dark:text-red-200 flex-shrink-0">
                           Live
                         </span>
@@ -2112,7 +2166,14 @@ export default function Admin() {
                         </p>
                       )}
                       <div className="flex items-center justify-between text-xs text-muted-foreground mb-2">
-                        <span>Duration: <span className="font-medium text-foreground">{fmtDuration(s.durationSeconds)}</span></span>
+                        <span>
+                          Duration: <span className="font-medium text-foreground">{fmtDuration(s.durationSeconds)}</span>
+                          {payConfigured(s) && (
+                            <span className="font-semibold text-blue-600 dark:text-blue-400">
+                              {" "}· {formatUserMoney(payEarnings(s.durationSeconds / 60, s.sessionPayAmount, s.sessionPayUnit), s.sessionPayCurrency)}
+                            </span>
+                          )}
+                        </span>
                         <span>{formatDistanceToNow(new Date(s.startedAt), { addSuffix: true })}</span>
                       </div>
                       {(() => {
@@ -2129,6 +2190,11 @@ export default function Admin() {
                             </div>
                             <span className="text-xs text-muted-foreground whitespace-nowrap">
                               {formatMinutes(used)} / {formatMinutes(limit)}
+                              {payConfigured(s) && (
+                                <span className="font-semibold text-blue-600 dark:text-blue-400">
+                                  {" "}· {formatUserMoney(payEarnings(used, s.sessionPayAmount, s.sessionPayUnit), s.sessionPayCurrency)}
+                                </span>
+                              )}
                             </span>
                           </div>
                         );
@@ -2325,7 +2391,7 @@ export default function Admin() {
               {/* Row 1: plan filter pills + New User button */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex flex-wrap gap-1.5">
-                  {(["all", "trial", "paying", "inactive", "high", "dupIp"] as const).map(f => (
+                  {(["all", "trial", "paying", "inactive", "high", "dupIp", "pay"] as const).map(f => (
                     <button key={f} onClick={() => setUserFilter(f)}
                       className={`px-3 py-1 rounded-full text-xs font-semibold transition-all ${userFilter === f ? "bg-primary text-white" : f === "dupIp" && filterCounts.dupIp > 0 ? "bg-amber-100 text-amber-900 ring-1 ring-amber-300/60 dark:bg-amber-500/15 dark:text-amber-200 dark:ring-amber-500/30" : "bg-gray-100 text-muted-foreground hover:bg-gray-200 dark:bg-white/10 dark:text-slate-300 dark:hover:bg-white/15"}`}
                     >
@@ -2335,6 +2401,7 @@ export default function Admin() {
                       {f === "inactive" && `Inactive (${filterCounts.inactive})`}
                       {f === "high"     && `High Usage (${filterCounts.high})`}
                       {f === "dupIp"    && `Shared IP (${filterCounts.dupIp})`}
+                      {f === "pay"      && `Pay rate (${filterCounts.pay})`}
                     </button>
                   ))}
                 </div>
@@ -2596,6 +2663,14 @@ export default function Admin() {
                           <div className="font-medium text-foreground flex items-center gap-1.5 flex-wrap">
                             {u.username}
                             {u.isAdmin && <span className="text-[9px] bg-primary/10 text-primary px-1.5 py-0.5 rounded-full uppercase font-bold">Admin</span>}
+                            {payRateLabel(u) && (
+                              <span
+                                className="text-[9px] bg-blue-600 text-white px-1.5 py-0.5 rounded-full font-bold"
+                                title="Saved their own pay rate in the workspace"
+                              >
+                                {payRateLabel(u)}
+                              </span>
+                            )}
                             {!u.isAdmin && (Date.now() - new Date(u.createdAt).getTime()) < 24 * 60 * 60 * 1000 && (
                               <span className="text-[9px] bg-green-100 text-green-800 dark:bg-green-500/15 dark:text-green-200 px-1.5 py-0.5 rounded-full uppercase font-bold">New</span>
                             )}
@@ -2724,6 +2799,18 @@ export default function Admin() {
                                 displayMinutesUsedToday(u.minutesUsedToday, u.dailyLimitMinutes),
                               )}{" "}
                               / {formatMinutes(u.dailyLimitMinutes)}
+                              {payConfigured(u) && (
+                                <span className="font-semibold text-blue-600 dark:text-blue-400">
+                                  {" "}· {formatUserMoney(
+                                    payEarnings(
+                                      displayMinutesUsedToday(u.minutesUsedToday, u.dailyLimitMinutes),
+                                      u.sessionPayAmount,
+                                      u.sessionPayUnit,
+                                    ),
+                                    u.sessionPayCurrency,
+                                  )}
+                                </span>
+                              )}
                             </span>
                           </div>
                           {(u as { calendarMonthHoursUsed?: number }).calendarMonthHoursUsed != null && (
@@ -3994,6 +4081,17 @@ export default function Admin() {
                   {sessionDetail && (
                     <p className="text-xs text-muted-foreground truncate">
                       {sessionDetail.email ?? ""} · {sessionDetail.planType} plan · {fmtDuration(sessionDetail.durationSeconds)}
+                      {(() => {
+                        const payRow = sessions.find((row) => row.sessionId === sessionDetail.sessionId)
+                          ?? allUsers.find((row) => row.id === sessionDetail.userId);
+                        if (!payRow || !payConfigured(payRow)) return null;
+                        const minutes = sessionDetail.durationSeconds / 60;
+                        return (
+                          <span className="font-semibold text-blue-600 dark:text-blue-400">
+                            {" "}· {payRateLabel(payRow)} · {formatUserMoney(payEarnings(minutes, payRow.sessionPayAmount, payRow.sessionPayUnit), payRow.sessionPayCurrency)}
+                          </span>
+                        );
+                      })()}
                       {sessionDetail.isLive && " · "}{sessionDetail.isLive && <span className="text-red-500 font-medium">Live</span>}
                     </p>
                   )}

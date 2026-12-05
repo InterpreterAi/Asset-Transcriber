@@ -746,7 +746,31 @@ type ActiveSessionRow = {
   subscriptionPlan: string | null;
   hetznerMtManualLane: number | null;
   hetznerMtAssignedLane: number | null;
+  sessionPayCurrency?: string | null;
+  sessionPayAmount?: number | null;
+  sessionPayUnit?: string | null;
 };
+
+function sessionPayFields(row: {
+  sessionPayCurrency?: string | null;
+  sessionPayAmount?: number | null;
+  sessionPayUnit?: string | null;
+}): {
+  sessionPayCurrency: string | null;
+  sessionPayAmount: number | null;
+  sessionPayUnit: "minute" | "hour" | null;
+} {
+  const amount = Number(row.sessionPayAmount);
+  const unit = row.sessionPayUnit === "hour" ? "hour" : row.sessionPayUnit === "minute" ? "minute" : null;
+  const currency =
+    typeof row.sessionPayCurrency === "string" && /^[A-Z]{3}$/.test(row.sessionPayCurrency)
+      ? row.sessionPayCurrency
+      : null;
+  if (!Number.isFinite(amount) || amount <= 0 || !unit || !currency) {
+    return { sessionPayCurrency: null, sessionPayAmount: null, sessionPayUnit: null };
+  }
+  return { sessionPayCurrency: currency, sessionPayAmount: amount, sessionPayUnit: unit };
+}
 
 type FraudWatchUserLite = {
   id: number;
@@ -925,6 +949,9 @@ function packAdminLiveSessionRow(s: {
   hetznerMtAssignedLane: number | null;
   minutesUsedToday: number;
   dailyLimitMinutes: number;
+  sessionPayCurrency?: string | null;
+  sessionPayAmount?: number | null;
+  sessionPayUnit?: string | null;
 }) {
   const libre = s.translationStack === "libre";
   const hz = libre
@@ -961,6 +988,7 @@ function packAdminLiveSessionRow(s: {
     translationRouteDetail,
     minutesUsedToday: Math.round(Number(s.minutesUsedToday) * 10) / 10,
     dailyLimitMinutes: Number(s.dailyLimitMinutes) || 0,
+    ...sessionPayFields(s),
     ...hz,
   };
 }
@@ -1307,6 +1335,7 @@ router.get("/users", requireAdmin, async (_req, res) => {
       defaultLangB:       (u as { defaultLangB?: string }).defaultLangB ?? "ar",
       lastActivityAt:     u.lastActivity ?? null,
       createdAt:          u.createdAt,
+      ...sessionPayFields(u),
       /** Max distinct accounts seen on any single login IP for this user (1 = no sharing detected). */
       sharedLoginIpMaxAccounts: dup.sharedLoginIpMaxAccounts,
       /** Login IPs (successful) that also appear for other accounts — sample for review. */
@@ -1623,6 +1652,9 @@ router.get("/stats", requireAdmin, async (_req, res) => {
       subscriptionPlan: usersTable.subscriptionPlan,
       hetznerMtManualLane: sessionsTable.hetznerMtManualLane,
       hetznerMtAssignedLane: sessionsTable.hetznerMtAssignedLane,
+      sessionPayCurrency: usersTable.sessionPayCurrency,
+      sessionPayAmount: usersTable.sessionPayAmount,
+      sessionPayUnit: usersTable.sessionPayUnit,
     })
       .from(sessionsTable)
       .innerJoin(usersTable, eq(sessionsTable.userId, usersTable.id))
@@ -1835,6 +1867,9 @@ router.get("/stats", requireAdmin, async (_req, res) => {
         hetznerMtAssignedLane: s.hetznerMtAssignedLane,
         minutesUsedToday: liveTodayMap.get(s.userId) ?? 0,
         dailyLimitMinutes: Number(s.dailyLimitMinutes) || 0,
+        sessionPayCurrency: s.sessionPayCurrency,
+        sessionPayAmount: s.sessionPayAmount,
+        sessionPayUnit: s.sessionPayUnit,
       }),
     ),
     liveSessionSummary,
@@ -2325,6 +2360,9 @@ router.get("/active-sessions", requireAdmin, async (req, res) => {
       subscriptionPlan: usersTable.subscriptionPlan,
       hetznerMtManualLane: sessionsTable.hetznerMtManualLane,
       hetznerMtAssignedLane: sessionsTable.hetznerMtAssignedLane,
+      sessionPayCurrency: usersTable.sessionPayCurrency,
+      sessionPayAmount: usersTable.sessionPayAmount,
+      sessionPayUnit: usersTable.sessionPayUnit,
     })
     .from(sessionsTable)
     .innerJoin(usersTable, eq(sessionsTable.userId, usersTable.id))
@@ -2353,6 +2391,9 @@ router.get("/active-sessions", requireAdmin, async (req, res) => {
         hetznerMtAssignedLane: s.hetznerMtAssignedLane,
         minutesUsedToday: liveTodayMap.get(s.userId) ?? 0,
         dailyLimitMinutes: Number(s.dailyLimitMinutes) || 0,
+        sessionPayCurrency: s.sessionPayCurrency,
+        sessionPayAmount: s.sessionPayAmount,
+        sessionPayUnit: s.sessionPayUnit,
       }),
     ),
     liveSessionSummary: liveSessionSummaryFromEnriched(enriched),

@@ -1086,6 +1086,34 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 }
 
 // ── Me ─────────────────────────────────────────────────────────────────────
+/** Workspace pay chip. Their own rate, not a charge. Amount null clears it. */
+router.put("/session-pay", requireAuth, async (req, res) => {
+  const body = (req.body ?? {}) as { currency?: unknown; amount?: unknown; unit?: unknown };
+  const currency =
+    typeof body.currency === "string" && /^[A-Z]{3}$/.test(body.currency) ? body.currency : "USD";
+  const unit = body.unit === "hour" ? "hour" : "minute";
+  const amount =
+    typeof body.amount === "number" && Number.isFinite(body.amount) && body.amount > 0 ? body.amount : null;
+  try {
+    await db
+      .update(usersTable)
+      .set({
+        sessionPayCurrency: amount == null ? null : currency,
+        sessionPayAmount: amount,
+        sessionPayUnit: amount == null ? null : unit,
+      })
+      .where(eq(usersTable.id, req.session.userId!));
+    res.json({
+      currency: amount == null ? null : currency,
+      amount,
+      unit: amount == null ? null : unit,
+    });
+  } catch (err) {
+    logger.error({ err, userId: req.session.userId }, "PUT /session-pay failed");
+    res.status(500).json({ error: "Could not save your pay rate." });
+  }
+});
+
 router.get("/me", requireAuth, async (req, res) => {
   try {
     const user = await withTimeout(getUserWithResetCheck(req.session.userId!), 8_000);

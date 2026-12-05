@@ -62,6 +62,10 @@ export const usersTable = pgTable("users", {
   twoFactorEnabled: boolean("two_factor_enabled").notNull().default(false),
   /** Set when the user self-deletes or admin deactivates — row kept for audit/bans; login blocked. */
   accountDeletedAt: timestamp("account_deleted_at"),
+  /** Personal workspace pay rate. Their own rate, not an InterpreterAI charge. Set only after they save an amount. */
+  sessionPayCurrency: text("session_pay_currency"),
+  sessionPayAmount: real("session_pay_amount"),
+  sessionPayUnit: text("session_pay_unit"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 

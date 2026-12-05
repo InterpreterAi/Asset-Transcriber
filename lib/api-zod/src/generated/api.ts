@@ -182,6 +182,18 @@ export const AdminListUsersResponse = zod.object({
       totalShares: zod.number(),
       lastActivityAt: zod.coerce.date().nullish(),
       createdAt: zod.coerce.date(),
+      sessionPayCurrency: zod
+        .string()
+        .nullish()
+        .describe("Personal workspace pay currency (ISO 4217). Null until they save an amount."),
+      sessionPayAmount: zod
+        .number()
+        .nullish()
+        .describe("Personal workspace pay amount per minute or per hour. Not an InterpreterAI charge."),
+      sessionPayUnit: zod
+        .enum(["minute", "hour"])
+        .nullish()
+        .describe("Whether sessionPayAmount is per minute or per hour."),
       sharedLoginIpMaxAccounts: zod
         .number()
         .describe(

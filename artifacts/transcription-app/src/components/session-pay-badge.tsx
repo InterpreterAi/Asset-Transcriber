@@ -76,6 +76,24 @@ function formatMoney(amount: number, currency: string): string {
   }
 }
 
+function persistRate(next: PayRate) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    /* private mode */
+  }
+  void fetch("/api/auth/session-pay", {
+    method: "PUT",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      currency: next.currency,
+      amount: next.amount,
+      unit: next.unit,
+    }),
+  }).catch(() => {});
+}
+
 function earningsForMinutes(minutes: number, rate: number, unit: PayUnit): number {
   const used = Math.max(0, Number(minutes) || 0);
   if (unit === "minute") return used * rate;
@@ -109,7 +127,12 @@ export function SessionPayBadge({
     setDraftCurrency(saved.currency);
     setDraftUnit(saved.unit);
     setDraftAmount(saved.amount == null ? "" : String(saved.amount));
-    setSeen(localStorage.getItem(SEEN_KEY) === "1");
+    try {
+      setSeen(localStorage.getItem(SEEN_KEY) === "1");
+      if (localStorage.getItem(STORAGE_KEY)) persistRate(saved);
+    } catch {
+      /* private mode */
+    }
   }, []);
 
   const currencies = useMemo(() => currencyCodes(), []);
@@ -151,7 +174,7 @@ export function SessionPayBadge({
       amount: draftReady ? draftNumber : null,
     };
     setRate(next);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    persistRate(next);
     setOpen(false);
   }
 

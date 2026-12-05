@@ -718,6 +718,19 @@ components:
         createdAt:
           type: string
           format: date-time
+        sessionPayCurrency:
+          type: string
+          nullable: true
+          description: Personal workspace pay currency (ISO 4217). Null until they save an amount.
+        sessionPayAmount:
+          type: number
+          nullable: true
+          description: Personal workspace pay amount per minute or per hour. Not an InterpreterAI charge.
+        sessionPayUnit:
+          type: string
+          nullable: true
+          enum: [minute, hour]
+          description: Whether sessionPayAmount is per minute or per hour.
         sharedLoginIpMaxAccounts:
           type: integer
           description: >
