@@ -6,10 +6,12 @@
  * https://github.com/soniox/soniox_examples/tree/master/speech_to_text
  *
  * English is the pivot. Each pair is `en-<lang>` with `{ "en", "<lang>" }`.
- * We emit both directions as translation_terms (highest-value first) and
- * remaining pairs as compact `text` glossary lines. Hard limit ~10,000 chars.
+ * The Soniox session gets the user's glossary plus a small clinical set as
+ * translation_terms. The rest of the pack stays local and is not sent: a long
+ * word list makes similar sounds stick to one spelling for the whole call.
+ * Hard limit ~10,000 chars.
  */
-import { isEnglishArabicPair, type SonioxStartContext } from "./stable-dialect-context";
+import type { SonioxStartContext } from "./stable-dialect-context";
 import pack from "./interpreter-glossary.json";
 import { meaningLockPinPairs } from "./meaning-locks";
 
@@ -29,6 +31,27 @@ export function sonioxContextCharLimit(langA: string, langB: string): number {
   if (a === "ja" || b === "ja") return SONIOX_X_JA_CONTEXT_SAFE_CHARS;
   return SONIOX_X_CONTEXT_SAFE_CHARS;
 }
+
+/**
+ * Unambiguous clinical words. Sent as translation_terms only, never as
+ * recognition `terms`. Short benefit acronyms (TANF, SNAP, SSI, …) are not
+ * here: a close sound was sticking to that spelling for the rest of the call.
+ */
+export const CLINICAL_SESSION_SOURCES = new Set(
+  [
+    "cpr",
+    "ct",
+    "mri",
+    "ecg",
+    "eeg",
+    "iud",
+    "ultrasound",
+    "sonogram",
+    "mammogram",
+    "mammography",
+    "stroke",
+  ].map((w) => w.toLowerCase()),
+);
 
 export function isJapaneseSonioxPair(langA: string, langB: string): boolean {
   const a = (langA || "").split("-")[0]?.toLowerCase() ?? "";
@@ -426,7 +449,19 @@ export function packTermsForPair(
   return { translationTerms, recognitionPins, glossaryLines };
 }
 
-/** Full list for client-side exact pins — not limited by Soniox 10k. User glossary first. */
+/** Both directions of the small clinical set, in pack order. */
+function clinicalPackTerms(langA: string, langB: string): GlossaryTerm[] {
+  const pack = packTermsForPair(langA, langB).translationTerms;
+  const out: GlossaryTerm[] = [];
+  for (let i = 0; i + 1 < pack.length; i += 2) {
+    const en = pack[i]!.source.trim().toLowerCase();
+    if (!CLINICAL_SESSION_SOURCES.has(en)) continue;
+    out.push(pack[i]!, pack[i + 1]!);
+  }
+  return out;
+}
+
+/** Screen pins: the user's glossary, the two meaning locks, and the clinical set. */
 export function displayPinPairs(
   langA: string,
   langB: string,
@@ -438,11 +473,11 @@ export function displayPinPairs(
   }>,
 ): GlossaryTerm[] {
   const user = userGlossaryToTerms(userEntries, langA, langB);
-  const pack = packTermsForPair(langA, langB).translationTerms;
   const locks = meaningLockPinPairs(langA, langB);
+  const clinical = clinicalPackTerms(langA, langB);
   const out: GlossaryTerm[] = [];
   const seen = new Set<string>();
-  for (const t of [...user, ...locks, ...pack]) {
+  for (const t of [...user, ...locks, ...clinical]) {
     const k = `${t.source.toLowerCase()}->${t.target}`;
     if (seen.has(k)) continue;
     if (LOW_VALUE.has(t.source.toLowerCase())) continue;
@@ -582,281 +617,38 @@ function withInterpreterCallFraming(ctx: SonioxStartContext, langA: string, lang
   else delete ctx.terms;
 }
 
-function withHealthcareTopic(ctx: SonioxStartContext): void {
-  if (!ctx.general) ctx.general = [];
-  // Keep telephone-interpreting domain; only add clinical topic if missing.
-  if (!ctx.general.some((kv) => kv.key === "topic")) {
-    ctx.general.push({
-      key: "topic",
-      value:
-        "Live interpreter call — introductions first; medical, legal, and auto-insurance terms when spoken",
-    });
-  }
-}
 
 function fits(ctx: SonioxStartContext, limit: number, reserve = 0): boolean {
   return contextChars(ctx) <= limit - reserve;
 }
 
-/** Chars reserved so intro handoff terms still fit after the medical pack. */
-const INTRO_CONTEXT_RESERVE = 500;
 
-function isPriorityPairStart(term: GlossaryTerm): boolean {
-  const src = term.source.trim();
-  return (
-    LEGAL_PRIORITY.has(src.toLowerCase()) ||
-    BENEFIT_GLOSSARY.has(src.toLowerCase()) ||
-    AUTO_PRIORITY.has(src.toLowerCase()) ||
-    isRecognitionPin(src) ||
-    /^(sonogram|ultrasound|mammogram|mammography|stroke)$/i.test(src)
-  );
-}
-
-/** Tight abbr set for English↔Japanese only — must not change other pairs' pin flood. */
-const JA_PRIORITY_ABBR = new Set(
-  ["CPR", "MRI", "ECG", "EEG", "ER", "CT", "IUD", "CBC", "IVF", "D&C"].map((w) => w.toLowerCase()),
-);
-
-function isJapanesePriorityPin(en: string): boolean {
-  return JA_PRIORITY_ABBR.has(en.trim().toLowerCase());
-}
-
-function isJapanesePriorityPairStart(term: GlossaryTerm): boolean {
-  const src = term.source.trim();
-  if (!/^[A-Za-z0-9]/.test(src)) return false;
-  if (LEGAL_PRIORITY.has(src.toLowerCase()) || BENEFIT_GLOSSARY.has(src.toLowerCase()) || AUTO_PRIORITY.has(src.toLowerCase())) return true;
-  if (/^(sonogram|ultrasound|mammogram|mammography|stroke)$/i.test(src)) return true;
-  return isJapanesePriorityPin(src);
-}
-
-function addPackPairs(
-  ctx: SonioxStartContext,
-  packTerms: GlossaryTerm[],
-  seen: Set<string>,
-  includedSources: Set<string>,
-  userSources: Set<string>,
-  predicate: (start: GlossaryTerm) => boolean,
-  limit: number,
-  reserve = 0,
-): void {
-  ctx.translation_terms = ctx.translation_terms ?? [];
-  for (let i = 0; i < packTerms.length; i += 2) {
-    const start = packTerms[i];
-    if (!start || !predicate(start)) continue;
-    const batch = packTerms
-      .slice(i, i + 2)
-      .filter((t) => !seen.has(`${t.source}->${t.target}`) && !userSources.has(t.source));
-    if (batch.length === 0) continue;
-    const before = ctx.translation_terms.length;
-    ctx.translation_terms.push(...batch);
-    if (!fits(ctx, limit, reserve)) {
-      // Skip this pair and keep trying — a longer term must not block shorter priority pins.
-      ctx.translation_terms.length = before;
-      continue;
-    }
-    for (const t of batch) {
-      seen.add(`${t.source}->${t.target}`);
-      includedSources.add(t.source);
-    }
-  }
-}
-
-const PROTECTED_TRIM_SOURCES = new Set(
-  [
-    ...LEGAL_PRIORITY,
-    ...AUTO_PRIORITY,
-    ...SPOKEN_MEDICAL,
-    ...SPOKEN_LEGAL,
-    "sonogram",
-    "ultrasound",
-    "mammogram",
-    "mammography",
-    "stroke",
-    "cpr",
-    "mri",
-    "ecg",
-    "iud",
-  ],
-);
-
-function trimContextToLimit(
-  ctx: SonioxStartContext,
-  limit: number,
-  userTermCount: number,
-  langA: string,
-  langB: string,
-): void {
-  while (!fits(ctx, limit) && (ctx.translation_terms?.length ?? 0) > userTermCount) {
-    const terms = ctx.translation_terms!;
-    let idx = terms.length - 1;
-    while (idx >= 0 && PROTECTED_TRIM_SOURCES.has(terms[idx]!.source.trim().toLowerCase())) {
-      idx -= 1;
-    }
-    if (idx < 0) break;
-    terms.splice(idx, 1);
-  }
-  while (!fits(ctx, limit) && (ctx.terms?.length ?? 0) > buildInterpreterIntroTerms(langA, langB).length) {
-    ctx.terms!.pop();
-  }
-  if (ctx.translation_terms && ctx.translation_terms.length === 0) delete ctx.translation_terms;
-}
 
 /**
- * English↔Japanese only. Lean context so Soniox still hears Japanese.
- * Must not be used for any other pair.
+ * Every pair: short dialect labels, the user's glossary, then the small
+ * clinical set as translation_terms. Nothing is added to recognition `terms`.
+ * Benefit acronyms and everyday words stay out unless the user saved them.
  */
-function mergeJapaneseLeanInterpreterContext(args: {
+export function mergeSonioxXInterpreterContext(args: {
   dialect: SonioxStartContext;
   packTerms: GlossaryTerm[];
   packPins: string[];
+  packLines?: string[];
   userTerms: GlossaryTerm[];
   langA: string;
   langB: string;
 }): SonioxStartContext {
-  const limit = SONIOX_X_JA_CONTEXT_SAFE_CHARS;
-  const packReserve = 200;
+  const limit = sonioxContextCharLimit(args.langA, args.langB);
   const ctx = cloneContext(args.dialect);
   delete ctx.text;
-  if (!ctx.general) ctx.general = [];
-  if (!ctx.general.some((kv) => kv.key === "topic")) {
-    ctx.general.push({
-      key: "topic",
-      value: "Live interpreter call — English and Japanese both spoken; transcribe both",
-    });
-  }
+  delete ctx.terms;
+  delete ctx.translation_terms;
 
-  ctx.translation_terms = [...(ctx.translation_terms ?? []), ...args.userTerms];
-  if (!fits(ctx, limit, packReserve)) ctx.translation_terms = [...args.userTerms];
-
-  const seen = new Set((ctx.translation_terms ?? []).map((t) => `${t.source}->${t.target}`));
-  const includedSources = new Set((ctx.translation_terms ?? []).map((t) => t.source));
-  const userSources = new Set(args.userTerms.map((t) => t.source));
-
-  addPackPairs(
-    ctx,
-    args.packTerms,
-    seen,
-    includedSources,
-    userSources,
-    isJapanesePriorityPairStart,
-    limit,
-    packReserve,
-  );
-
-  const terms: string[] = [...(ctx.terms ?? [])];
-  const seenTerm = new Set(terms.map((t) => t.toLowerCase()));
-  for (const pin of args.packPins) {
-    if (!includedSources.has(pin) && !isJapanesePriorityPin(pin)) continue;
-    if (seenTerm.has(pin.toLowerCase())) continue;
-    seenTerm.add(pin.toLowerCase());
-    terms.push(pin);
-    ctx.terms = terms;
-    if (!fits(ctx, limit, packReserve)) {
-      terms.pop();
-      break;
-    }
-  }
-  if (terms.length > 0) ctx.terms = terms;
-  else delete ctx.terms;
-
-  withInterpreterCallFraming(ctx, args.langA, args.langB);
-  trimContextToLimit(ctx, limit, args.userTerms.length, args.langA, args.langB);
-  return ctx;
-}
-
-/** English↔Arabic Soniox slice: common call words only, English wording as in the pack. */
-const EN_AR_PACK_WORDS = [
-  "TANF",
-  "SNAP",
-  "EBT",
-  "Medicaid",
-  "Medicare",
-  "WIC",
-  "SSI",
-  "SSDI",
-  "CHIP",
-  "sliding fee scale",
-  "CPR",
-  "CT",
-  "ER",
-  "MRI",
-  "ECG",
-  "IUD",
-  "ultrasound",
-  "sonogram",
-  "mammogram",
-  "stroke",
-  "prescription",
-  "medication",
-  "allergy",
-  "fever",
-  "blood pressure",
-  "blood test",
-  "symptoms",
-  "diagnosis",
-  "surgery",
-  "antibiotic",
-  "diabetes",
-  "car accident",
-  "car insurance",
-  "insurance claim",
-  "attorney",
-  "lawyer",
-  "asylum",
-  "deportation",
-  "felony",
-  "misdemeanor",
-  "green card",
-  "visa",
-  "immigration status",
-  "legal aid",
-  "power of attorney",
-  "court",
-  "custody",
-  "insulin",
-  "infection",
-  "asthma",
-  "inhaler",
-  "seizure",
-  "high blood pressure",
-  "emergency room",
-  "prenatal",
-  "headache",
-  "bail",
-  "warrant",
-  "probation",
-  "restraining order",
-  "not guilty",
-  "public defender",
-  "I will come",
-  "I'm coming",
-  "come here",
-  "come in",
-  "cum",
-].map((w) => w.toLowerCase());
-
-/** Everyday words the pack lacks (not pinned on screen, so no clash with pack pins). */
-const EN_AR_EXTRA_TERMS: GlossaryTerm[] = [
-  { source: "appointment", target: "موعد" },
-  { source: "pharmacy", target: "الصيدلية" },
-];
-
-/**
- * English↔Arabic only. Personal glossary first (never trimmed), then فصحى phrase
- * pins, then common words in both directions. A source is sent once.
- */
-function mergeEnglishArabicLeanContext(args: {
-  dialect: SonioxStartContext;
-  packTerms: GlossaryTerm[];
-  userTerms: GlossaryTerm[];
-}): SonioxStartContext {
-  const ctx = cloneContext(args.dialect);
-  const phraseTerms = ctx.translation_terms ?? [];
   const out: GlossaryTerm[] = [];
-  const sources = new Set<string>();
   ctx.translation_terms = out;
+  const sources = new Set<string>();
 
-  const tryAdd = (batch: readonly GlossaryTerm[], limit: number): void => {
+  const tryAdd = (batch: readonly GlossaryTerm[], cap: number): void => {
     const fresh: GlossaryTerm[] = [];
     const batchSources = new Set<string>();
     for (const t of batch) {
@@ -867,7 +659,7 @@ function mergeEnglishArabicLeanContext(args: {
     }
     if (fresh.length === 0) return;
     out.push(...fresh);
-    if (!fits(ctx, limit)) {
+    if (!fits(ctx, cap)) {
       out.length -= fresh.length;
       return;
     }
@@ -875,116 +667,12 @@ function mergeEnglishArabicLeanContext(args: {
   };
 
   for (const t of args.userTerms) tryAdd([t], Number.POSITIVE_INFINITY);
-  for (const t of phraseTerms) tryAdd([t], SONIOX_X_CONTEXT_SAFE_CHARS);
-
-  const byEnglish = new Map<string, number>();
-  for (let i = 0; i + 1 < args.packTerms.length; i += 2) {
-    const k = args.packTerms[i]!.source.trim().toLowerCase();
-    if (!byEnglish.has(k)) byEnglish.set(k, i);
-  }
-  for (const en of EN_AR_PACK_WORDS) {
-    const i = byEnglish.get(en);
-    if (i === undefined) continue;
-    tryAdd([args.packTerms[i]!, args.packTerms[i + 1]!], SONIOX_X_CONTEXT_SAFE_CHARS);
-  }
-  for (const t of EN_AR_EXTRA_TERMS) {
-    tryAdd([t, { source: t.target, target: t.source }], SONIOX_X_CONTEXT_SAFE_CHARS);
+  const clinical = clinicalPackTerms(args.langA, args.langB);
+  for (let i = 0; i + 1 < clinical.length; i += 2) {
+    tryAdd([clinical[i]!, clinical[i + 1]!], limit);
   }
 
   if (out.length === 0) delete ctx.translation_terms;
-  if (ctx.general) ctx.general = ctx.general.filter((kv) => kv.key !== "call_opening");
-  return ctx;
-}
-
-/** Dialect first, then medical pack (with reserve), then interpreter intro handoff bias. */
-export function mergeSonioxXInterpreterContext(args: {
-  dialect: SonioxStartContext;
-  packTerms: GlossaryTerm[];
-  packPins: string[];
-  packLines?: string[];
-  userTerms: GlossaryTerm[];
-  langA: string;
-  langB: string;
-}): SonioxStartContext {
-  // Only EN↔AR and EN↔JA are special-cased. Every other pair uses the original full merge path.
-  if (isEnglishArabicPair(args.langA, args.langB)) {
-    return mergeEnglishArabicLeanContext(args);
-  }
-  if (isJapaneseSonioxPair(args.langA, args.langB)) {
-    return mergeJapaneseLeanInterpreterContext(args);
-  }
-
-  const limit = sonioxContextCharLimit(args.langA, args.langB);
-  const ctx = cloneContext(args.dialect);
-  if (args.packTerms.length > 0) withHealthcareTopic(ctx);
-
-  ctx.translation_terms = [...(ctx.translation_terms ?? []), ...args.userTerms];
-  if (!fits(ctx, limit, INTRO_CONTEXT_RESERVE)) ctx.translation_terms = [...args.userTerms];
-
-  const seen = new Set((ctx.translation_terms ?? []).map((t) => `${t.source}->${t.target}`));
-  const includedSources = new Set((ctx.translation_terms ?? []).map((t) => t.source));
-  const userSources = new Set(args.userTerms.map((t) => t.source));
-
-  addPackPairs(
-    ctx,
-    args.packTerms,
-    seen,
-    includedSources,
-    userSources,
-    isPriorityPairStart,
-    limit,
-    INTRO_CONTEXT_RESERVE,
-  );
-
-  const terms: string[] = [...(ctx.terms ?? [])];
-  const seenTerm = new Set(terms.map((t) => t.toLowerCase()));
-  for (const pin of args.packPins) {
-    if (!includedSources.has(pin) && !isRecognitionPin(pin)) continue;
-    if (seenTerm.has(pin.toLowerCase())) continue;
-    seenTerm.add(pin.toLowerCase());
-    terms.push(pin);
-    ctx.terms = terms;
-    if (!fits(ctx, limit, INTRO_CONTEXT_RESERVE)) {
-      terms.pop();
-      break;
-    }
-  }
-  if (terms.length > 0) ctx.terms = terms;
-  else delete ctx.terms;
-
-  const baseText = ctx.text ?? "";
-  const header =
-    "Bidirectional medical glossary (either side is source). Use the paired wording only; never keep the English word in the non-English translation.";
-  const extra: string[] = [];
-  for (const line of args.packLines ?? []) {
-    const en = line.split("=")[0] ?? "";
-    if (!en || includedSources.has(en)) continue;
-    const lead = /^([A-Z]{2,8}|D&C)\s+/.exec(en);
-    if (lead && includedSources.has(lead[1])) continue;
-    extra.push(line);
-    ctx.text = [baseText, header, extra.join("\n")].filter(Boolean).join("\n");
-    if (!fits(ctx, limit, INTRO_CONTEXT_RESERVE)) {
-      extra.pop();
-      ctx.text = extra.length > 0 ? [baseText, header, extra.join("\n")].filter(Boolean).join("\n") : baseText || undefined;
-      break;
-    }
-  }
-  if (!ctx.text) delete ctx.text;
-
-  addPackPairs(
-    ctx,
-    args.packTerms,
-    seen,
-    includedSources,
-    userSources,
-    (start) => !isPriorityPairStart(start),
-    limit,
-    INTRO_CONTEXT_RESERVE,
-  );
-
-  // Intro handoff bias last so medical pack keeps its slot — still prepended in terms.
   withInterpreterCallFraming(ctx, args.langA, args.langB);
-  trimContextToLimit(ctx, limit, args.userTerms.length, args.langA, args.langB);
-
   return ctx;
 }

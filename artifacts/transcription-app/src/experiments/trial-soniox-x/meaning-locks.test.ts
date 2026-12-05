@@ -20,15 +20,9 @@ describe("applyFaithfulMeaningFixes", () => {
     );
   });
 
-  it("renders informal English into فصحى, not Egyptian", () => {
-    const out = applyFaithfulMeaningFixes(
-      "What the fuck do you mean, bro?",
-      "إيه اللي تقصده يا أسطى؟",
-    );
-    expect(out).toMatch(/ماذا تقصد بحق الجحيم/);
-    expect(out).toMatch(/يا رجل/);
-    expect(out).not.toMatch(/إيه/);
-    expect(out).not.toMatch(/أسطى/);
+  it("leaves an informal English translation as Soniox wrote it", () => {
+    const trans = "إيه اللي تقصده يا أسطى؟";
+    expect(applyFaithfulMeaningFixes("What the fuck do you mean, bro?", trans)).toBe(trans);
   });
 
   it("does not rewrite Arabic originals into فصحى", () => {
@@ -37,19 +31,14 @@ describe("applyFaithfulMeaningFixes", () => {
     expect(applyFaithfulMeaningFixes(orig, trans)).toBe(trans);
   });
 
-  it("rewrites a dialect Arabic translation of English into فصحى", () => {
-    const out = applyFaithfulMeaningFixes(
-      "Can you hear me clearly? I was talking to her today and that will not work.",
-      "إيه، أنا كنت بتكلم معها النهارده ومش هينفع كده يا أسطى.",
-    );
-    expect(out).not.toMatch(/إيه/);
-    expect(out).not.toMatch(/النهارده/);
-    expect(out).not.toMatch(/مش هينفع/);
-    expect(out).not.toMatch(/كده/);
-    expect(out).not.toMatch(/أسطى/);
-    expect(out).toMatch(/ماذا|ما الذي/);
-    expect(out).toMatch(/اليوم/);
-    expect(out).toMatch(/رجل/);
+  it("leaves a dialect Arabic translation as Soniox wrote it", () => {
+    const trans = "إيه، أنا كنت بتكلم معها النهارده ومش هينفع كده يا أسطى.";
+    expect(
+      applyFaithfulMeaningFixes(
+        "Can you hear me clearly? I was talking to her today and that will not work.",
+        trans,
+      ),
+    ).toBe(trans);
   });
 
   it("treats I will come as arrival, not orgasm", () => {
@@ -66,17 +55,11 @@ describe("applyFaithfulMeaningFixes", () => {
     expect(applyFaithfulMeaningFixes("I will come tomorrow.", "سأأتي غدًا.")).toBe("سأأتي غدًا.");
   });
 
-  it("rewrites a dialect-to-dialect Arabic translation into فصحى without touching the original", () => {
+  it("leaves a dialect Arabic translation of dialect Arabic as Soniox wrote it", () => {
     const orig = "أنا كنت بتكلم معها وهي قالت لي لا مش هينفع كده";
     const trans = "شو يعني ليش هيك ما بصير يا أسطى";
-    const out = applyFaithfulMeaningFixes(orig, trans);
-    expect(out).not.toMatch(/شو /);
-    expect(out).not.toMatch(/ليش/);
-    expect(out).not.toMatch(/هيك/);
-    expect(out).not.toMatch(/أسطى/);
-    expect(out).toMatch(/ماذا|لماذا|هكذا|رجل/);
+    expect(applyFaithfulMeaningFixes(orig, trans)).toBe(trans);
     expect(orig).toContain("بتكلم");
-    expect(orig).toContain("مش هينفع");
   });
 });
 

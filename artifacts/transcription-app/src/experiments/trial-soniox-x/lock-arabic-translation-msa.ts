@@ -1,5 +1,5 @@
 /**
- * Trial · Soniox X only. TRANSLATION column only.
+ * Trial · Soniox X only. Not called on the live path.
  *
  * Soniox two-way often copies spoken dialect into Arabic translations.
  * Rewrite leaked dialect particles to Modern Standard Arabic (فصحى).

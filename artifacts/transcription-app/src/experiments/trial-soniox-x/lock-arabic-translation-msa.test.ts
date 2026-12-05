@@ -17,15 +17,14 @@ describe("lockArabicTranslationToMsa — Gulf/Levantine EN→AR leaks", () => {
     expect(out).toMatch(/أفهم/);
   });
 
-  it("applyFaithfulMeaningFixes forces فصحى on EN→AR even when Original is English", () => {
-    const out = applyFaithfulMeaningFixes(
-      "Yes, bro, I understand what you're talking about, it's just that I can't shuffle them right now.",
-      "نعم يا أخي، أنا فاهم عن ماذا تتكلم، بس المشكلة إني ما أقدر أخلطهم الحين.",
-    );
-    expect(out).toMatch(/الآن/);
-    expect(out).toMatch(/لا أستطيع/);
-    expect(out).not.toMatch(/الحين/);
-    expect(out).not.toMatch(/ما أقدر/);
+  it("applyFaithfulMeaningFixes leaves the Arabic translation as Soniox wrote it", () => {
+    const trans = "نعم يا أخي، أنا فاهم عن ماذا تتكلم، بس المشكلة إني ما أقدر أخلطهم الحين.";
+    expect(
+      applyFaithfulMeaningFixes(
+        "Yes, bro, I understand what you're talking about, it's just that I can't shuffle them right now.",
+        trans,
+      ),
+    ).toBe(trans);
   });
 
   it("does not rewrite لبس into لكن", () => {

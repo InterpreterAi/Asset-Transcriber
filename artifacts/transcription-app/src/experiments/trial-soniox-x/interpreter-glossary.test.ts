@@ -43,7 +43,7 @@ describe("interpreter glossary", () => {
     expect(JSON.stringify(ctx).length).toBeLessThanOrEqual(SONIOX_X_CONTEXT_SAFE_CHARS);
     expect(ctx.translation_terms?.some((t) => t.source === "MRI")).toBe(true);
     expect(ctx.translation_terms?.some((t) => t.target === "MRI")).toBe(true);
-    expect(ctx.terms?.some((t) => /you're through/i.test(t))).toBe(false);
+    expect(ctx.terms).toBeUndefined();
     expect(ctx.general?.some((kv) => kv.key === "call_opening")).toBe(false);
     expect(JSON.stringify(ctx.general)).not.toMatch(/thank you for calling/i);
     expect(ctx.general?.find((kv) => kv.key === "domain")?.value).toMatch(/Telephone and video interpreting/i);
@@ -61,7 +61,7 @@ describe("interpreter glossary", () => {
     expect(pack.glossaryLines.length).toBeGreaterThan(400);
   });
 
-  it("sends English↔Arabic a lean context: common words both ways, dialect words, no rare abbreviations", () => {
+  it("sends English↔Arabic a short context: clinical terms only, no dialect list, no benefit acronyms", () => {
     const enAr = (a: string, b: string, userTerms: ReturnType<typeof userGlossaryToTerms> = []) => {
       const pack = packTermsForPair(a, b);
       return mergeSonioxXInterpreterContext({
@@ -76,44 +76,27 @@ describe("interpreter glossary", () => {
     };
     const ctx = enAr("en", "ar");
     const blob = JSON.stringify(ctx);
-    expect(blob.length).toBeGreaterThan(4_000);
-    expect(blob.length).toBeLessThan(9_000);
+    expect(blob.length).toBeGreaterThan(200);
+    expect(blob.length).toBeLessThan(6_000);
     expect(JSON.stringify(enAr("ar", "en"))).toBe(blob);
     expect(ctx.text).toBeUndefined();
-    expect(blob).not.toMatch(/Yemeni|Levantine|Hassaniya/);
-    expect(blob).not.toMatch(/Spanish|family bucket|What the fuck/);
+    expect(ctx.terms).toBeUndefined();
+    expect(blob).not.toMatch(/Yemeni|Levantine|Hassaniya|شلون|بزاف|واش/);
+    expect(blob).not.toMatch(/Spanish|family bucket|What the fuck|thank you for calling/i);
 
     const find = (src: string) => ctx.translation_terms?.find((t) => t.source.toLowerCase() === src.toLowerCase());
-    for (const en of ["TANF", "SNAP", "EBT", "Medicaid", "sliding fee scale", "CPR", "MRI", "ER", "sonogram", "stroke", "blood pressure", "prescription", "Felony", "Car insurance", "appointment", "Insulin", "Infection", "Asthma", "Seizure", "High blood pressure", "Emergency room", "Prenatal", "Headache", "Bail", "Warrant", "Probation", "Restraining order", "Not guilty", "Public defender", "I will come", "cum"]) {
+    for (const en of ["CPR", "MRI", "CT", "sonogram", "ultrasound", "stroke"]) {
       expect(find(en), en).toBeDefined();
     }
-    expect(find("I will come")?.target).toBe("سأأتي");
-    expect(find("cum")?.target).toBe("النشوة");
-    expect(ctx.translation_terms?.some((t) => t.source.toLowerCase() === "come" && /النشوة/.test(t.target))).toBe(false);
-    expect(ctx.general?.some((kv) => kv.key === "call_opening")).toBe(false);
-    expect(find("sonogram")?.target).toBe("تصوير بالموجات فوق الصوتية");
-    expect(find("Immigration status")?.target).toBe("الوضع الهجري");
-    expect(find("Felony")?.target).toBe("جناية");
-    expect(find("جناية")?.target).toBe("Felony");
-    expect(find("موعد")?.target).toBe("appointment");
-    expect(find("TANF")?.target).toBe("المساعدة النقدية للأسر");
-    expect(find("المساعدة النقدية للأسر")?.target).toBe("TANF");
-    expect(find("قسائم الطعام")?.target).toBe("SNAP");
-    for (const rare of ["BCG", "DTP", "ELISA", "FSH", "IGE", "LOP", "SGOT", "RBC", "WBC", "PMS", "D&C", "CAT", "EEG", "CBC", "VIN"]) {
-      expect(find(rare), rare).toBeUndefined();
+    for (const blocked of ["TANF", "SNAP", "EBT", "SSI", "CHIP", "appointment", "Felony", "Car insurance", "I will come", "cum", "blood pressure", "prescription", "Bail"]) {
+      expect(find(blocked), blocked).toBeUndefined();
     }
+    expect(ctx.general?.some((kv) => kv.key === "call_opening")).toBe(false);
+    expect(ctx.general?.find((kv) => kv.key === "arabic_translation")?.value).toBe("Modern Standard Arabic");
+    expect(find("sonogram")?.target).toBe("تصوير بالموجات فوق الصوتية");
+    expect(find("تصوير بالموجات فوق الصوتية")?.target).toMatch(/sonogram/i);
     const sources = (ctx.translation_terms ?? []).map((t) => t.source.toLowerCase());
     expect(new Set(sources).size).toBe(sources.length);
-
-    const arabicTerms = (ctx.terms ?? []).filter((t) => /[\u0600-\u06FF]/.test(t));
-    expect(arabicTerms.length).toBeGreaterThanOrEqual(70);
-    expect(new Set(arabicTerms).size).toBe(arabicTerms.length);
-    for (const w of ["بزاف", "شلون", "ازاي", "قديش", "هسه", "واش", "زول", "مدري", "باهي", "هلبا", "دحين", "ذلحين"]) {
-      expect(arabicTerms, w).toContain(w);
-    }
-    expect(ctx.terms?.some((t) => /you're through/i.test(t))).toBe(false);
-    expect(JSON.stringify(ctx)).not.toMatch(/thank you for calling/i);
-    expect((ctx.terms ?? []).some((t) => /^[A-Z]{2,8}$/.test(t))).toBe(false);
 
     const user = userGlossaryToTerms(
       [
@@ -188,13 +171,18 @@ describe("interpreter glossary", () => {
       langB: "pt",
     });
     const n = JSON.stringify(ctx).length;
-    expect(n).toBeGreaterThan(7_500);
     expect(n).toBeLessThanOrEqual(SONIOX_X_CONTEXT_SAFE_CHARS);
-    for (const en of ["CPR", "MRI", "Immigration status", "Car insurance"] as const) {
-      const ok =
-        ctx.translation_terms?.some((t) => t.source === en) || (ctx.text ?? "").includes(`${en}=`);
-      expect(ok, `${en} missing; chars=${n}`).toBe(true);
+    expect(n).toBeLessThan(6_000);
+    expect(ctx.text).toBeUndefined();
+    expect(ctx.terms).toBeUndefined();
+    for (const en of ["cpr", "mri", "sonogram"] as const) {
+      expect(
+        ctx.translation_terms?.some((t) => t.source.toLowerCase() === en),
+        `${en} missing; chars=${n}`,
+      ).toBe(true);
     }
+    expect(ctx.translation_terms?.some((t) => t.source === "Immigration status")).toBe(false);
+    expect(ctx.translation_terms?.some((t) => t.source === "Car insurance")).toBe(false);
   });
 
   it("pins high-value Spanish medical terms inside the Soniox budget", () => {
@@ -210,18 +198,22 @@ describe("interpreter glossary", () => {
       langB: "es",
     });
     const n = JSON.stringify(ctx).length;
-    expect(n).toBeGreaterThan(7_500);
     expect(n).toBeLessThanOrEqual(SONIOX_X_CONTEXT_SAFE_CHARS);
-    for (const en of ["CPR", "MRI", "Sonogram"] as const) {
-      const ok =
-        ctx.translation_terms?.some((t) => t.source === en) || (ctx.text ?? "").includes(`${en}=`);
-      expect(ok, `${en} missing; chars=${n}`).toBe(true);
+    expect(n).toBeLessThan(6_000);
+    expect(ctx.text).toBeUndefined();
+    for (const en of ["cpr", "mri", "sonogram"] as const) {
+      expect(
+        ctx.translation_terms?.some((t) => t.source.toLowerCase() === en),
+        `${en} missing; chars=${n}`,
+      ).toBe(true);
     }
-    const sono = ctx.translation_terms?.find((t) => t.source === "Sonogram");
+    const sono = ctx.translation_terms?.find((t) => t.source.toLowerCase() === "sonogram");
     expect(sono?.target).toBe("ecografía");
     expect(sono?.target ?? "").not.toMatch(/sonogram/i);
-    expect(ctx.text).toMatch(/español estándar/i);
-    expect(ctx.terms?.some((t) => /you're through to the Spanish interpreter/i.test(t)) ?? false).toBe(false);
+    expect(ctx.general?.find((kv) => kv.key === "spanish_translation")?.value).toBe(
+      "Neutral standard Spanish",
+    );
+    expect(ctx.terms).toBeUndefined();
     expect(ctx.general?.some((kv) => kv.key === "call_opening")).toBe(false);
   });
 
@@ -248,14 +240,16 @@ describe("interpreter glossary", () => {
       langB: "de",
     });
     const n = JSON.stringify(ctx).length;
-    expect(n).toBeGreaterThan(7_500);
     expect(n).toBeLessThanOrEqual(SONIOX_X_CONTEXT_SAFE_CHARS);
-    for (const en of ["CPR", "MRI", "Sonogram"] as const) {
-      const ok =
-        ctx.translation_terms?.some((t) => t.source === en) || (ctx.text ?? "").includes(`${en}=`);
-      expect(ok, `${en} missing; chars=${n}`).toBe(true);
+    expect(n).toBeLessThan(6_000);
+    expect(ctx.text).toBeUndefined();
+    for (const en of ["cpr", "mri", "sonogram"] as const) {
+      expect(
+        ctx.translation_terms?.some((t) => t.source.toLowerCase() === en),
+        `${en} missing; chars=${n}`,
+      ).toBe(true);
     }
-    expect(ctx.text).toMatch(/Hochdeutsch/i);
+    expect(ctx.general?.find((kv) => kv.key === "german_translation")?.value).toBe("Standard High German");
   });
 
   it("loads the en-pl medical pack both directions", () => {
@@ -282,17 +276,19 @@ describe("interpreter glossary", () => {
       langB: "pl",
     });
     const n = JSON.stringify(ctx).length;
-    expect(n).toBeGreaterThan(7_500);
     expect(n).toBeLessThanOrEqual(SONIOX_X_CONTEXT_SAFE_CHARS);
-    for (const en of ["CPR", "MRI", "Sonogram"] as const) {
-      const ok =
-        ctx.translation_terms?.some((t) => t.source === en) || (ctx.text ?? "").includes(`${en}=`);
-      expect(ok, `${en} missing; chars=${n}`).toBe(true);
+    expect(n).toBeLessThan(6_000);
+    expect(ctx.text).toBeUndefined();
+    for (const en of ["cpr", "mri", "sonogram"] as const) {
+      expect(
+        ctx.translation_terms?.some((t) => t.source.toLowerCase() === en),
+        `${en} missing; chars=${n}`,
+      ).toBe(true);
     }
-    const sono = ctx.translation_terms?.find((t) => t.source === "Sonogram");
+    const sono = ctx.translation_terms?.find((t) => t.source.toLowerCase() === "sonogram");
     expect(sono?.target).toBe("ultrasonografia");
     expect(sono?.target ?? "").not.toMatch(/sonogram/i);
-    expect(ctx.text).toMatch(/ogólnopolski|polszczyzna/i);
+    expect(ctx.general?.find((kv) => kv.key === "polish_translation")?.value).toBe("Standard Polish");
   });
 
   it("loads the en-ja medical, legal, and auto pack both directions", () => {
@@ -329,19 +325,22 @@ describe("interpreter glossary", () => {
     expect(n).toBeLessThan(7_500);
     // No bulk English=Japanese text dump (that locks LID onto English).
     expect(ctx.text ?? "").not.toMatch(/Bidirectional medical glossary/);
-    for (const en of ["CPR", "MRI", "Sonogram", "Immigration status", "Car insurance"] as const) {
-      const ok =
-        ctx.translation_terms?.some((t) => t.source === en) || (ctx.text ?? "").includes(`${en}=`);
-      expect(ok, `${en} missing; chars=${n}`).toBe(true);
+    for (const en of ["cpr", "mri", "sonogram"] as const) {
+      expect(
+        ctx.translation_terms?.some((t) => t.source.toLowerCase() === en),
+        `${en} missing; chars=${n}`,
+      ).toBe(true);
     }
-    const sono = ctx.translation_terms?.find((t) => t.source === "Sonogram");
+    expect(ctx.translation_terms?.some((t) => t.source === "Immigration status")).toBe(false);
+    expect(ctx.translation_terms?.some((t) => t.source === "Car insurance")).toBe(false);
+    const sono = ctx.translation_terms?.find((t) => t.source.toLowerCase() === "sonogram");
     expect(sono?.target).toBe("超音波画像");
-    expect(JSON.stringify(ctx.general)).toMatch(/hyōjungo|標準語/);
-    expect(JSON.stringify(ctx.general)).toMatch(/Never treat Japanese as silence|never treat Japanese as silence|Never leave the original blank for Japanese/i);
-    expect(ctx.terms?.some((t) => /you're through to the Japanese interpreter/i.test(t))).toBe(false);
+    expect(ctx.general?.find((kv) => kv.key === "japanese_translation")?.value).toBe("Standard Japanese");
+    expect(JSON.stringify(ctx.general)).not.toMatch(/silence|blank for Japanese/i);
+    expect(ctx.terms).toBeUndefined();
   });
 
-  it("pins high-value legal terms for Arabic/Spanish/Portuguese/Polish/German/Italian/Japanese/French", () => {
+  it("keeps legal pack rows local and does not send them as session context", () => {
     for (const [a, b] of [
       ["en", "ar"],
       ["en", "es"],
@@ -356,8 +355,6 @@ describe("interpreter glossary", () => {
       expect(pack.translationTerms.some((t) => t.source === "Immigration status")).toBe(true);
       expect(pack.translationTerms.some((t) => t.source === "Felony")).toBe(true);
       expect(pack.translationTerms.some((t) => t.source === "Pro bono")).toBe(true);
-      // English↔Arabic sends its own lean list (covered above).
-      if (b === "ar") continue;
       const dialect = buildStableDialectContext(a, b);
       const ctx = mergeSonioxXInterpreterContext({
         dialect,
@@ -368,25 +365,21 @@ describe("interpreter glossary", () => {
         langA: a,
         langB: b,
       });
-      const n = JSON.stringify(ctx).length;
-      expect(n).toBeLessThanOrEqual(SONIOX_X_CONTEXT_SAFE_CHARS);
-      expect(n).toBeLessThan(10_000);
-      expect(
-        ctx.translation_terms?.some((t) => t.source === "Immigration status") ||
-          (ctx.text ?? "").includes("Immigration status="),
-      ).toBe(true);
-      expect(
-        ctx.translation_terms?.some((t) => t.source === "Felony") ||
-          (ctx.text ?? "").includes("Felony="),
-      ).toBe(true);
-      expect(
-        ctx.translation_terms?.some((t) => t.source === "Pro bono") ||
-          (ctx.text ?? "").includes("Pro bono="),
-      ).toBe(true);
+      expect(JSON.stringify(ctx).length).toBeLessThan(6_000);
+      expect(ctx.text).toBeUndefined();
+      expect(ctx.terms).toBeUndefined();
+      const sent = ctx.translation_terms ?? [];
+      expect(sent.some((t) => t.source === "Immigration status")).toBe(false);
+      expect(sent.some((t) => t.source === "Felony")).toBe(false);
+      expect(sent.some((t) => t.source === "Pro bono")).toBe(false);
+      const packHasClinical = pack.translationTerms.some((t) => /^(cpr|mri|sonogram)$/i.test(t.source));
+      if (packHasClinical) {
+        expect(sent.some((t) => /^(cpr|mri|sonogram)$/i.test(t.source))).toBe(true);
+      }
     }
   });
 
-  it("pins high-value auto insurance terms for Arabic/Spanish/Portuguese/Polish/German/Italian/Japanese/French", () => {
+  it("keeps auto-insurance pack rows local and does not send them as session context", () => {
     for (const [a, b] of [
       ["en", "ar"],
       ["en", "es"],
@@ -411,31 +404,13 @@ describe("interpreter glossary", () => {
         langA: a,
         langB: b,
       });
-      const n = JSON.stringify(ctx).length;
-      expect(n).toBeLessThanOrEqual(SONIOX_X_CONTEXT_SAFE_CHARS);
-      expect(n).toBeLessThan(10_000);
-      expect(
-        ctx.translation_terms?.some((t) => t.source === "Car insurance") ||
-          (ctx.text ?? "").includes("Car insurance="),
-      ).toBe(true);
-      expect(
-        ctx.translation_terms?.some((t) => t.source === "Car accident") ||
-          (ctx.text ?? "").includes("Car accident="),
-      ).toBe(true);
-      expect(
-        ctx.translation_terms?.some((t) => t.source === "Insurance claim") ||
-          (ctx.text ?? "").includes("Insurance claim="),
-      ).toBe(true);
-      if (b === "ar") {
-        expect(
-          ctx.translation_terms?.some(
-            (t) => t.source === "Car insurance" && t.target === "تأمين السيارة",
-          ),
-        ).toBe(true);
-        expect(
-          ctx.translation_terms?.some((t) => t.source === "Car accident" && t.target === "حادث سيارة"),
-        ).toBe(true);
-      }
+      expect(JSON.stringify(ctx).length).toBeLessThan(6_000);
+      expect(ctx.text).toBeUndefined();
+      const sent = ctx.translation_terms ?? [];
+      expect(sent.some((t) => t.source === "Car insurance")).toBe(false);
+      expect(sent.some((t) => t.source === "Car accident")).toBe(false);
+      expect(sent.some((t) => t.source === "Insurance claim")).toBe(false);
+      expect(sent.some((t) => /TANF|SNAP/i.test(t.source))).toBe(false);
     }
   });
 });
