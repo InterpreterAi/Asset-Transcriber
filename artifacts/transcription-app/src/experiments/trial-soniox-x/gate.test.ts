@@ -6,6 +6,7 @@ describe("trial-soniox-x gate", () => {
   it("matches Soniox X trial, basic, professional, and retired trial-hetzner", () => {
     expect(planUsesTrialSonioxX("trial-soniox-x")).toBe(true);
     expect(planUsesTrialSonioxX("trial-hetzner")).toBe(true);
+    expect(planUsesTrialSonioxX("starter-soniox-x")).toBe(true);
     expect(planUsesTrialSonioxX("basic-soniox-x")).toBe(true);
     expect(planUsesTrialSonioxX("professional-soniox-x")).toBe(true);
     expect(planUsesTrialSonioxX("trial-libre")).toBe(false);

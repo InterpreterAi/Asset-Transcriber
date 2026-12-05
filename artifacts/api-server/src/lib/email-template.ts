@@ -137,8 +137,8 @@ export function emailTrialInformationBlock(innerHtmlSafe: string): string {
 export function emailTrialWelcomeInner(trialEndsAt: Date | string): string {
   const trialEndDateFormatted = formatEmailDate(coerceTrialEndsAtForEmail(trialEndsAt));
   return `<p style="margin:0 0 10px;font-size:11px;font-weight:700;color:#64748b;letter-spacing:0.06em;">TRIAL INFORMATION</p>
-<p style="margin:0 0 12px;">Your free trial has started.</p>
-<p style="margin:0;">Your free trial ends on:<br /><strong style="color:${TEXT_HEADING};">${escapeHtml(trialEndDateFormatted)}</strong></p>`;
+<p style="margin:0 0 12px;">Your 3-day free trial has started. You get 2 hours of interpreting per day.</p>
+<p style="margin:0;">Your 3-day free trial ends on:<br /><strong style="color:${TEXT_HEADING};">${escapeHtml(trialEndDateFormatted)}</strong></p>`;
 }
 
 export function emailTrialReminderInner(trialEndsAt: Date | string): string {
@@ -150,7 +150,7 @@ export function emailTrialReminderInner(trialEndsAt: Date | string): string {
 
 export function emailTrialExpiredInner(): string {
   return `<p style="margin:0 0 10px;font-size:11px;font-weight:700;color:#64748b;letter-spacing:0.06em;">TRIAL INFORMATION</p>
-<p style="margin:0;">Your free trial has ended. Upgrade to keep using real-time transcription and translation.</p>`;
+<p style="margin:0;">Your 3-day free trial has ended. Upgrade to keep using real-time transcription and translation.</p>`;
 }
 
 export type InterpreterAiEmailOptions = {

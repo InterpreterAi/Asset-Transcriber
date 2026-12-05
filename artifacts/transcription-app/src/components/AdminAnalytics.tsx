@@ -113,6 +113,42 @@ interface PaidSubscriberReport {
   }[];
 }
 
+interface UsageLedgerSlice {
+  days: number;
+  dailyHours: number;
+  hoursEntitled: number;
+  hoursUsed: number;
+  hoursLeft: number;
+  usedCostUsd: number;
+  leftCostUsd: number;
+}
+
+interface UsageLedger {
+  thisMonth: string;
+  previousMonth: string;
+  yesterday: string;
+  costPerHourCombined: number;
+  totals: {
+    users: number;
+    thisMonth: { hoursUsed: number; hoursLeft: number; usedCostUsd: number; leftCostUsd: number };
+    previousMonth: { hoursUsed: number; hoursLeft: number; usedCostUsd: number; leftCostUsd: number };
+    yesterday: { hoursUsed: number; usedCostUsd: number };
+    allTime: { hoursUsed: number; usedCostUsd: number };
+  };
+  users: {
+    username: string;
+    email: string | null;
+    planType: string;
+    subscribedAt: string | null;
+    paidStartEstimated: boolean;
+    dailyCapHours: number;
+    thisMonth: UsageLedgerSlice;
+    previousMonth: UsageLedgerSlice;
+    yesterday: { hoursUsed: number; usedCostUsd: number };
+    allTime: { hoursUsed: number; usedCostUsd: number };
+  }[];
+}
+
 interface ExtendedData {
   range: { label: string; start: string };
   costBreakdown: {
@@ -155,6 +191,12 @@ async function fetchExtended(range: RangeKey, from: string, to: string): Promise
   if (range === "custom") { params.set("from", from); params.set("to", to); }
   const res = await fetch(`${BASE}/api/admin/analytics/extended?${params}`, { credentials: "include" });
   if (!res.ok) throw new Error("Failed to load extended analytics");
+  return res.json();
+}
+
+async function fetchUsageLedger(): Promise<UsageLedger> {
+  const res = await fetch(`${BASE}/api/admin/analytics/usage-ledger`, { credentials: "include" });
+  if (!res.ok) throw new Error("Failed to load usage ledger");
   return res.json();
 }
 
@@ -339,6 +381,197 @@ const PAID_MODE_OPTIONS: { key: PaidSubMode; label: string }[] = [
   { key: "since_subscribe", label: "All time" },
   { key: "custom", label: "Custom dates" },
 ];
+
+function monthTitle(ym: string): string {
+  const [year, month] = ym.split("-");
+  const date = new Date(Number(year), Number(month) - 1, 1);
+  if (Number.isNaN(date.getTime())) return ym;
+  return format(date, "MMMM yyyy");
+}
+
+function AllowanceCell({ slice }: { slice: UsageLedgerSlice }) {
+  if (slice.hoursEntitled <= 0) {
+    return (
+      <div className="text-right">
+        <div className="font-semibold tabular-nums">{slice.hoursUsed} h</div>
+        <div className="text-[11px] text-muted-foreground tabular-nums">{fmtUsd(slice.usedCostUsd)}</div>
+      </div>
+    );
+  }
+  return (
+    <div
+      className="text-right"
+      title={`${slice.days} days from the subscribe day × ${slice.dailyHours} h/day = ${slice.hoursEntitled} h`}
+    >
+      <div className="font-semibold tabular-nums">{slice.hoursUsed} h used</div>
+      <div className="text-[11px] font-medium tabular-nums text-emerald-700 dark:text-emerald-300">{slice.hoursLeft} h left</div>
+      <div className="text-[11px] text-muted-foreground tabular-nums">
+        {fmtUsd(slice.usedCostUsd)} used · {fmtUsd(slice.leftCostUsd)} left
+      </div>
+    </div>
+  );
+}
+
+function UsageLedgerPanel() {
+  const [query, setQuery] = useState("");
+  const { data, isLoading, isFetching, refetch } = useQuery<UsageLedger>({
+    queryKey: ["admin-usage-ledger"],
+    queryFn: fetchUsageLedger,
+    refetchInterval: 5 * 60 * 1000,
+    staleTime: 60_000,
+  });
+  const needle = query.trim().toLowerCase();
+  const rows = (data?.users ?? []).filter((user) => {
+    if (!needle) return true;
+    return user.username.toLowerCase().includes(needle) || (user.email ?? "").toLowerCase().includes(needle);
+  });
+
+  return (
+    <section className="rounded-2xl border border-emerald-200/80 bg-emerald-50/40 p-4 dark:border-emerald-500/25 dark:bg-emerald-500/10">
+      <div className="flex items-start justify-between gap-3 flex-wrap">
+        <SectionTitle>
+          <CreditCard className="w-4 h-4 text-emerald-600 dark:text-emerald-300" />
+          Hours used, hours left, and Soniox
+        </SectionTitle>
+        <button
+          type="button"
+          onClick={() => refetch()}
+          disabled={isFetching}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border text-xs text-muted-foreground hover:bg-muted transition-colors disabled:opacity-50"
+        >
+          <RefreshCw className={`w-3 h-3 ${isFetching ? "animate-spin" : ""}`} />
+          Refresh
+        </button>
+      </div>
+      <p className="text-[11px] text-muted-foreground mt-1 mb-3">
+        Hours used count every session. Hours left start on the subscribe day and run through the end of that month.
+        This month, last month, yesterday, and all-time are on each person. Dates use America/New_York.
+      </p>
+      <input
+        type="search"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        placeholder="Find a user"
+        className="mb-3 w-full max-w-xs border border-border rounded-md px-2 py-1.5 text-xs bg-background dark:bg-muted/40 focus:outline-none focus:ring-1 focus:ring-primary"
+      />
+      {isLoading ? (
+        <PanelSkeleton rows={4} />
+      ) : !data ? (
+        <p className="text-sm text-muted-foreground">Could not load hours.</p>
+      ) : (
+        <>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+            <StatCard
+              icon={<Clock className="w-4.5 h-4.5" />}
+              label={`${monthTitle(data.thisMonth)} used`}
+              value={`${data.totals.thisMonth.hoursUsed} h`}
+              sub={`${data.totals.thisMonth.hoursLeft} h left · ${fmtUsd(data.totals.thisMonth.usedCostUsd)} used · ${fmtUsd(data.totals.thisMonth.leftCostUsd)} left`}
+              color="bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-200"
+            />
+            <StatCard
+              icon={<Clock className="w-4.5 h-4.5" />}
+              label={`${monthTitle(data.previousMonth)} used`}
+              value={`${data.totals.previousMonth.hoursUsed} h`}
+              sub={`${data.totals.previousMonth.hoursLeft} h left · ${fmtUsd(data.totals.previousMonth.usedCostUsd)} used · ${fmtUsd(data.totals.previousMonth.leftCostUsd)} left`}
+              color="bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-slate-200"
+            />
+            <StatCard
+              icon={<Activity className="w-4.5 h-4.5" />}
+              label="Yesterday used"
+              value={`${data.totals.yesterday.hoursUsed} h`}
+              sub={`${fmtUsd(data.totals.yesterday.usedCostUsd)} · everyone`}
+              color="bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-200"
+            />
+            <StatCard
+              icon={<DollarSign className="w-4.5 h-4.5" />}
+              label="All-time used"
+              value={`${data.totals.allTime.hoursUsed} h`}
+              sub={`${fmtUsd(data.totals.allTime.usedCostUsd)} · ${data.totals.users} people`}
+              color="bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-200"
+            />
+          </div>
+          <Card className="border-border overflow-hidden">
+            {rows.length === 0 ? (
+              <div className="flex items-center justify-center py-10 text-muted-foreground text-sm">
+                No matching users
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm min-w-[1100px]">
+                  <thead className="bg-gray-50 dark:bg-muted text-[10px] uppercase tracking-wider text-muted-foreground border-b border-border">
+                    <tr>
+                      <th className="px-3 py-2 font-semibold text-left">User</th>
+                      <th className="px-3 py-2 font-semibold text-left">Subscribed</th>
+                      <th className="px-3 py-2 font-semibold text-right">{monthTitle(data.thisMonth)}</th>
+                      <th className="px-3 py-2 font-semibold text-right">{monthTitle(data.previousMonth)}</th>
+                      <th className="px-3 py-2 font-semibold text-right">Yesterday</th>
+                      <th className="px-3 py-2 font-semibold text-right">All time</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {rows.map((user) => (
+                      <tr key={`${user.username}-${user.email ?? ""}`} className="bg-card hover:bg-muted/30">
+                        <td className="px-3 py-2.5">
+                          <div className="font-medium text-sm">{user.username}</div>
+                          <div className="text-[11px] text-muted-foreground">
+                            {paidPlanLabel(user.planType)}
+                            {user.dailyCapHours > 0 ? ` · ${user.dailyCapHours} h/day` : ""}
+                          </div>
+                          {user.email && (
+                            <div className="text-[11px] text-muted-foreground truncate max-w-[200px]">{user.email}</div>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 text-xs tabular-nums">
+                          {user.subscribedAt ? format(parseISO(user.subscribedAt), "MMM d, yyyy") : "—"}
+                          {user.paidStartEstimated ? <div className="text-[10px] text-muted-foreground">estimated</div> : null}
+                        </td>
+                        <td className="px-3 py-2.5"><AllowanceCell slice={user.thisMonth} /></td>
+                        <td className="px-3 py-2.5"><AllowanceCell slice={user.previousMonth} /></td>
+                        <td className="px-3 py-2.5 text-right">
+                          <div className="font-semibold tabular-nums">{user.yesterday.hoursUsed} h</div>
+                          <div className="text-[11px] text-muted-foreground tabular-nums">{fmtUsd(user.yesterday.usedCostUsd)}</div>
+                        </td>
+                        <td className="px-3 py-2.5 text-right">
+                          <div className="font-semibold tabular-nums">{user.allTime.hoursUsed} h</div>
+                          <div className="text-[11px] text-muted-foreground tabular-nums">{fmtUsd(user.allTime.usedCostUsd)}</div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot className="bg-emerald-50/80 dark:bg-emerald-500/10 border-t border-emerald-200 dark:border-emerald-500/25">
+                    <tr>
+                      <td className="px-3 py-2.5 text-xs font-semibold" colSpan={2}>
+                        All {data.totals.users} together
+                      </td>
+                      <td className="px-3 py-2.5 text-right text-xs font-semibold tabular-nums">
+                        {data.totals.thisMonth.hoursUsed} h used
+                        <div>{data.totals.thisMonth.hoursLeft} h left</div>
+                        <div>{fmtUsd(data.totals.thisMonth.usedCostUsd)} · {fmtUsd(data.totals.thisMonth.leftCostUsd)} left</div>
+                      </td>
+                      <td className="px-3 py-2.5 text-right text-xs font-semibold tabular-nums">
+                        {data.totals.previousMonth.hoursUsed} h used
+                        <div>{data.totals.previousMonth.hoursLeft} h left</div>
+                        <div>{fmtUsd(data.totals.previousMonth.usedCostUsd)} · {fmtUsd(data.totals.previousMonth.leftCostUsd)} left</div>
+                      </td>
+                      <td className="px-3 py-2.5 text-right text-xs font-semibold tabular-nums">
+                        {data.totals.yesterday.hoursUsed} h
+                        <div>{fmtUsd(data.totals.yesterday.usedCostUsd)}</div>
+                      </td>
+                      <td className="px-3 py-2.5 text-right text-xs font-semibold tabular-nums">
+                        {data.totals.allTime.hoursUsed} h
+                        <div>{fmtUsd(data.totals.allTime.usedCostUsd)}</div>
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            )}
+          </Card>
+        </>
+      )}
+    </section>
+  );
+}
 
 function PaidSubscribersPanel() {
   const today = format(new Date(), "yyyy-MM-dd");
@@ -627,6 +860,7 @@ export default function AdminAnalytics() {
         </button>
       </div>
 
+      <UsageLedgerPanel />
       <PaidSubscribersPanel />
 
       {/* ── Global time filter ───────────────────────────────────────────── */}

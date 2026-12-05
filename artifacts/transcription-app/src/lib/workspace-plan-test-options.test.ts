@@ -7,6 +7,7 @@ describe("workspace plan testing options", () => {
     expect(opts.map((o) => o.planType)).toEqual([
       "trial-soniox-x",
       "trial-openai",
+      "starter-soniox-x",
       "basic-soniox-x",
       "professional-soniox-x",
       "basic-hetzner",
@@ -15,6 +16,7 @@ describe("workspace plan testing options", () => {
     expect(opts.map((o) => o.label)).toEqual([
       "Trial Soniox X",
       "Trial Soniox",
+      "Starter Soniox X",
       "Basic Soniox X",
       "Professional Soniox X",
       "Basic Soniox",
@@ -24,9 +26,10 @@ describe("workspace plan testing options", () => {
 
   it("shows non-admins only Trial / Basic / Professional as Soniox X defaults", () => {
     const opts = getWorkspacePlanTestOptions(false);
-    expect(opts.map((o) => o.label)).toEqual(["Trial", "Basic", "Professional"]);
+    expect(opts.map((o) => o.label)).toEqual(["Trial", "Starter", "Basic", "Professional"]);
     expect(opts.map((o) => o.planType)).toEqual([
       "trial-soniox-x",
+      "starter-soniox-x",
       "basic-soniox-x",
       "professional-soniox-x",
     ]);

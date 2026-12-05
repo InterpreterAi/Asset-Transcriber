@@ -26,6 +26,7 @@ import { UserFeedbackModal } from "@/components/UserFeedbackModal";
 import { GlossaryPanel } from "@/components/GlossaryPanel";
 import { SupportPanel } from "@/components/SupportPanel";
 import { SessionHistoryPanel } from "@/components/SessionHistoryPanel";
+import { SessionPayBadge } from "@/components/session-pay-badge";
 import { useWorkspaceAccount } from "@/components/workspace-account";
 import { useAudioDevices } from "@/hooks/use-audio-devices";
 import { loginUrlForReturnTo } from "@/lib/auth-redirect";
@@ -1513,6 +1514,7 @@ export default function TrialSonioxXWorkspace() {
               <span className="sm:hidden">
                 {formatMinutes(displayUsedMinutes)} / {usageShowsUnlimitedCap ? "unlimited" : formatMinutes(user.dailyLimitMinutes)}
               </span>
+              <SessionPayBadge minutes={displayUsedMinutes} wsDark={wsDark} />
             </div>
             {isTrialLikePlanType(user.planType) ? (
               <div className={`hidden sm:flex px-2.5 py-1 rounded-full text-xs font-medium border items-center gap-1.5 ${

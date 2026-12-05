@@ -35,6 +35,7 @@ import { ReportIssueModal } from "@/components/ReportIssueModal";
 import { UserFeedbackModal } from "@/components/UserFeedbackModal";
 import { EarlyTrialFeedbackPrompt } from "@/components/EarlyTrialFeedbackPrompt";
 import { SessionHistoryPanel } from "@/components/SessionHistoryPanel";
+import { SessionPayBadge } from "@/components/session-pay-badge";
 import {
   cn,
   displayMinutesUsedToday,
@@ -2078,6 +2079,7 @@ export default function WorkspaceDefault() {
                   </>
                 )}
               </span>
+              <SessionPayBadge minutes={displayUsedMinutes} wsDark={wsDark} />
             </div>
             {isTrialLikePlanType(user.planType) ? (
               <div className={`hidden sm:flex px-2.5 py-1 rounded-full text-xs font-medium border items-center gap-1.5 ${

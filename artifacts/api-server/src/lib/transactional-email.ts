@@ -184,6 +184,7 @@ export async function sendTrialReminder48hEmail(
     heading: "Your trial ends in 2 days",
     bodyHtml: [
       emailStandardGreeting(to, displayName),
+      emailParagraph("Your free trial is 3 days, with 2 hours of interpreting per day."),
       emailTrialInformationBlock(emailTrialReminderInner(trialEndsAt)),
       emailParagraph(
         "Upgrade now to continue using real-time transcription and translation during your interpreting sessions.",
@@ -211,9 +212,10 @@ export async function sendTrialReminder12hEmail(
     heading: "Your trial expires today",
     bodyHtml: [
       emailStandardGreeting(to, displayName),
+      emailParagraph("Your free trial is 3 days, with 2 hours of interpreting per day."),
       emailTrialInformationBlock(emailTrialReminderInner(trialEndsAt)),
       emailParagraph(
-        "Your InterpreterAI free trial ends soon. Upgrade now to keep uninterrupted access.",
+        "Your InterpreterAI 3-day free trial ends soon. Upgrade now to keep uninterrupted access.",
       ),
     ].join(""),
     primaryButton: { href: billingUrl(), label: "Upgrade Plan" },
@@ -346,7 +348,7 @@ export async function sendTrialActiveReminderEmail(
     bodyHtml: [
       emailParagraph("Hello,"),
       emailParagraph("Just a quick reminder that your InterpreterAI free trial is currently active."),
-      emailParagraph("You have trial access with up to 3 hours of real-time interpreting per day."),
+      emailParagraph("You have a 3-day free trial with 2 hours of real-time interpreting per day."),
       emailParagraph(
         "InterpreterAI helps interpreters during calls and remote sessions with real-time transcription and translation.",
       ),
@@ -390,7 +392,7 @@ function buildTrialAvailabilityReminderMail(
     bodyHtml: [
       emailParagraph("Hello,"),
       emailParagraph("InterpreterAI is now fully available."),
-      emailParagraph("Your free trial is currently active."),
+      emailParagraph("Your 3-day free trial is currently active, with 2 hours of interpreting per day."),
       emailParagraph(`Your trial is set to expire on ${trialDateText}.`),
       ...(remainingLine ? [emailParagraph(remainingLine)] : []),
       emailParagraph("You can start using real-time transcription and translation right away in your workspace."),
@@ -980,8 +982,8 @@ We know some of you were disrupted during real work.
 
 So we're adding this to your account:
 
-+1 week free
-5 hours/day access
+3-day free trial
+2 hours per day
 
 ---
 
@@ -1020,7 +1022,7 @@ function buildProductFixAnnouncementMail(): { subject: string; html: string; tex
       emailParagraph("We know some of you were disrupted during real work."),
       emailParagraph("So we're adding this to your account:"),
       emailTrialInformationBlock(
-        `<p style="margin:0 0 8px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;font-size:15px;line-height:1.65;color:#374151;"><strong>+1 week free</strong></p><p style="margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;font-size:15px;line-height:1.65;color:#374151;"><strong>5 hours/day access</strong></p>`,
+        `<p style="margin:0 0 8px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;font-size:15px;line-height:1.65;color:#374151;"><strong>3-day free trial</strong></p><p style="margin:0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Helvetica Neue',Arial,sans-serif;font-size:15px;line-height:1.65;color:#374151;"><strong>2 hours per day</strong></p>`,
       ),
       PRODUCT_FIX_SECTION_RULE,
       emailParagraph("We're confident in saying: the core issues are resolved."),

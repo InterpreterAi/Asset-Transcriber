@@ -6,6 +6,7 @@ import {
   paypalPlanConfig,
   PUBLIC_BASIC_DAILY_LIMIT_MINUTES,
   PUBLIC_PROFESSIONAL_DAILY_LIMIT_MINUTES,
+  PUBLIC_STARTER_DAILY_LIMIT_MINUTES,
 } from "./paypal.js";
 import { TRIAL_DAILY_LIMIT_MINUTES } from "./trial-constants.js";
 import {
@@ -23,7 +24,7 @@ import {
   verifyPaddleSignature,
 } from "./paddle-verify.js";
 
-const allowlist = { basic: "pri_basic_public", professional: "pri_pro_public" };
+const allowlist = { starter: "pri_starter_public", basic: "pri_basic_public", professional: "pri_pro_public" };
 
 describe("Paddle environment inference", () => {
   it("uses live credential prefixes even when PADDLE_ENV=sandbox", () => {
@@ -57,6 +58,13 @@ describe("Paddle environment inference", () => {
 });
 
 describe("public PayPal/Paddle plan mapping", () => {
+  it("maps $35 Starter to starter-soniox-x, including from an active trial", () => {
+    assert.equal(dbPlanTypeFromPayPalBilling("starter"), "starter-soniox-x");
+    assert.equal(dbPlanTypeFromPayPalBilling("starter", "trial-soniox-x"), "starter-soniox-x");
+    assert.equal(paypalPlanConfig("starter").dailyLimitMinutes, PUBLIC_STARTER_DAILY_LIMIT_MINUTES);
+    assert.equal(PUBLIC_STARTER_DAILY_LIMIT_MINUTES, 180);
+  });
+
   it("maps $59 Basic to basic-soniox-x by default (Soniox X public stack)", () => {
     assert.equal(dbPlanTypeFromPayPalBilling("basic"), "basic-soniox-x");
     assert.equal(dbPlanTypeFromPayPalBilling("basic", "trial-soniox-x"), "basic-soniox-x");
@@ -77,6 +85,7 @@ describe("public PayPal/Paddle plan mapping", () => {
 
 describe("Paddle price-ID allowlist", () => {
   it("maps only configured public price IDs", () => {
+    assert.equal(billingPlanFromAllowlistedPriceIds("pri_starter_public", allowlist), "starter");
     assert.equal(billingPlanFromAllowlistedPriceIds("pri_basic_public", allowlist), "basic");
     assert.equal(billingPlanFromAllowlistedPriceIds("pri_pro_public", allowlist), "professional");
   });

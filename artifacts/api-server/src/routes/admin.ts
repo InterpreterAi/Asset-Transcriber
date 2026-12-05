@@ -36,6 +36,7 @@ import {
 } from "../lib/session-billable-seconds.js";
 import {
   dbPlanTypeFromPayPalBilling,
+  billingPlanBenefitsLine,
   billingPlanTierDisplayName,
   billingProductKeyFromPlanType,
   extractPayPalCustomId,
@@ -87,10 +88,11 @@ import {
 
 const router = Router();
 
-function billingPlanFromCustomIdSegment(raw: string): "basic" | "professional" | "platinum" | null {
+function billingPlanFromCustomIdSegment(raw: string): "starter" | "basic" | "professional" | "platinum" | null {
   const s = raw.trim().toLowerCase();
   if (!s) return null;
   if (s === "unlimited") return "platinum";
+  if (s === "starter" || s === "starter-soniox-x") return "starter";
   if (s === "basic" || s === "basic-libre" || s === "basic-hetzner" || s === "basic-openai" || s === "basic-soniox-x" || s === "morsy-basic") {
     return "basic";
   }
@@ -331,6 +333,273 @@ async function buildPaidSubscriberReport(opts: {
   };
 }
 
+type UsageLedgerSlice = {
+  days: number;
+  dailyHours: number;
+  hoursEntitled: number;
+  hoursUsed: number;
+  hoursLeft: number;
+  usedCostUsd: number;
+  leftCostUsd: number;
+};
+
+function emptyUsageSlice(hoursUsed: number, dailyHours: number): UsageLedgerSlice {
+  const used = roundAdminHours(hoursUsed);
+  return {
+    days: 0,
+    dailyHours,
+    hoursEntitled: 0,
+    hoursUsed: used,
+    hoursLeft: 0,
+    usedCostUsd: sonioxUsdFromHours(used),
+    leftCostUsd: 0,
+  };
+}
+
+/** Hours left for one calendar month, starting on the subscribe day through the end of that month. */
+function usageSliceForMonth(opts: {
+  paidAt: Date | null;
+  isPaid: boolean;
+  dailyHours: number;
+  monthStart: Date;
+  monthEndExclusive: Date;
+  hoursUsed: number;
+}): UsageLedgerSlice {
+  const used = roundAdminHours(Math.max(0, opts.hoursUsed));
+  const usedCostUsd = sonioxUsdFromHours(used);
+  if (!opts.isPaid || !opts.paidAt || opts.dailyHours <= 0 || opts.paidAt.getTime() >= opts.monthEndExclusive.getTime()) {
+    return { ...emptyUsageSlice(used, opts.dailyHours), usedCostUsd };
+  }
+  const windowStart = opts.paidAt.getTime() > opts.monthStart.getTime() ? opts.paidAt : opts.monthStart;
+  const lastInclusive = new Date(opts.monthEndExclusive.getTime() - 1);
+  const days = countAppCalendarDaysInclusive(windowStart, lastInclusive);
+  const hoursEntitled = roundAdminHours(opts.dailyHours * days);
+  const hoursLeft = roundAdminHours(Math.max(0, hoursEntitled - used));
+  return {
+    days,
+    dailyHours: opts.dailyHours,
+    hoursEntitled,
+    hoursUsed: used,
+    hoursLeft,
+    usedCostUsd,
+    leftCostUsd: sonioxUsdFromHours(hoursLeft),
+  };
+}
+
+async function buildUsageLedger(): Promise<Record<string, unknown>> {
+  const now = new Date();
+  const thisMonth = appYearMonthContaining(now);
+  const thisRange = appMonthRangeUtc(thisMonth);
+  if (!thisRange) {
+    throw new Error("Could not resolve the current month");
+  }
+  const previousMonth = appYearMonthContaining(new Date(thisRange.start.getTime() - 1));
+  const previousRange = appMonthRangeUtc(previousMonth);
+  if (!previousRange) {
+    throw new Error("Could not resolve the previous month");
+  }
+  const yesterdayStart = startOfAppDayMinusDays(now, 1);
+  const todayStart = startOfAppDay(now);
+  const seconds = sql.raw(effectiveSessionSecondsSqlAliasS());
+
+  const [people, usageRows] = await Promise.all([
+    db
+      .select({
+        id: usersTable.id,
+        username: usersTable.username,
+        email: usersTable.email,
+        planType: usersTable.planType,
+        subscriptionStartedAt: usersTable.subscriptionStartedAt,
+        subscriptionPeriodEndsAt: usersTable.subscriptionPeriodEndsAt,
+        createdAt: usersTable.createdAt,
+        dailyLimitMinutes: usersTable.dailyLimitMinutes,
+      })
+      .from(usersTable)
+      .where(eq(usersTable.isAdmin, false)),
+    db
+      .select({
+        userId: sql<number>`s.user_id`,
+        thisMinutes: sql<number>`COALESCE(SUM((${seconds})) FILTER (WHERE s.started_at >= ${thisRange.start} AND s.started_at < ${thisRange.endExclusive}), 0) / 60.0`,
+        previousMinutes: sql<number>`COALESCE(SUM((${seconds})) FILTER (WHERE s.started_at >= ${previousRange.start} AND s.started_at < ${previousRange.endExclusive}), 0) / 60.0`,
+        yesterdayMinutes: sql<number>`COALESCE(SUM((${seconds})) FILTER (WHERE s.started_at >= ${yesterdayStart} AND s.started_at < ${todayStart}), 0) / 60.0`,
+        allMinutes: sql<number>`COALESCE(SUM((${seconds})), 0) / 60.0`,
+      })
+      .from(sql`sessions s`)
+      .innerJoin(usersTable, sql`s.user_id = ${usersTable.id}`)
+      .where(eq(usersTable.isAdmin, false))
+      .groupBy(sql`s.user_id`),
+  ]);
+
+  const usageByUser = new Map<number, {
+    thisMinutes: number;
+    previousMinutes: number;
+    yesterdayMinutes: number;
+    allMinutes: number;
+  }>();
+  for (const row of usageRows) {
+    usageByUser.set(Number(row.userId), {
+      thisMinutes: Math.max(0, Number(row.thisMinutes) || 0),
+      previousMinutes: Math.max(0, Number(row.previousMinutes) || 0),
+      yesterdayMinutes: Math.max(0, Number(row.yesterdayMinutes) || 0),
+      allMinutes: Math.max(0, Number(row.allMinutes) || 0),
+    });
+  }
+
+  const users = people.map((person) => {
+    const usage = usageByUser.get(person.id) ?? {
+      thisMinutes: 0,
+      previousMinutes: 0,
+      yesterdayMinutes: 0,
+      allMinutes: 0,
+    };
+    const isPaid = !isTrialLikePlanType(person.planType);
+    const paid = isPaid
+      ? resolvePaidStartedAt({
+          subscriptionStartedAt: person.subscriptionStartedAt,
+          subscriptionPeriodEndsAt: person.subscriptionPeriodEndsAt,
+          createdAt: person.createdAt,
+        })
+      : null;
+    const storedHours = Number(person.dailyLimitMinutes) / 60;
+    const productHours = planProductDailyHours(person.planType);
+    const dailyHours = Number.isFinite(storedHours) && storedHours > 0 && storedHours <= 12
+      ? storedHours
+      : productHours;
+    const thisMonthSlice = usageSliceForMonth({
+      paidAt: paid?.at ?? null,
+      isPaid,
+      dailyHours,
+      monthStart: thisRange.start,
+      monthEndExclusive: thisRange.endExclusive,
+      hoursUsed: usage.thisMinutes / 60,
+    });
+    const previousMonthSlice = usageSliceForMonth({
+      paidAt: paid?.at ?? null,
+      isPaid,
+      dailyHours,
+      monthStart: previousRange.start,
+      monthEndExclusive: previousRange.endExclusive,
+      hoursUsed: usage.previousMinutes / 60,
+    });
+    const yesterdayHours = roundAdminHours(usage.yesterdayMinutes / 60);
+    const allHours = roundAdminHours(usage.allMinutes / 60);
+    const active =
+      isPaid ||
+      thisMonthSlice.hoursUsed > 0 ||
+      previousMonthSlice.hoursUsed > 0 ||
+      yesterdayHours > 0 ||
+      allHours > 0;
+    if (!active) return null;
+    return {
+      username: person.username,
+      email: person.email ?? null,
+      planType: person.planType,
+      subscribedAt: paid ? paid.at.toISOString() : null,
+      paidStartEstimated: paid?.estimated ?? false,
+      dailyCapHours: dailyHours,
+      thisMonth: thisMonthSlice,
+      previousMonth: previousMonthSlice,
+      yesterday: {
+        hoursUsed: yesterdayHours,
+        usedCostUsd: sonioxUsdFromHours(yesterdayHours),
+      },
+      allTime: {
+        hoursUsed: allHours,
+        usedCostUsd: sonioxUsdFromHours(allHours),
+      },
+    };
+  }).filter((row): row is NonNullable<typeof row> => row != null)
+    .sort((a, b) =>
+      b.thisMonth.hoursUsed - a.thisMonth.hoursUsed ||
+      b.previousMonth.hoursUsed - a.previousMonth.hoursUsed ||
+      b.allTime.hoursUsed - a.allTime.hoursUsed ||
+      a.username.localeCompare(b.username),
+    );
+
+  const totals = users.reduce(
+    (acc, user) => {
+      acc.users += 1;
+      acc.thisMonthUsed += user.thisMonth.hoursUsed;
+      acc.thisMonthLeft += user.thisMonth.hoursLeft;
+      acc.thisMonthUsedCost += user.thisMonth.usedCostUsd;
+      acc.thisMonthLeftCost += user.thisMonth.leftCostUsd;
+      acc.previousMonthUsed += user.previousMonth.hoursUsed;
+      acc.previousMonthLeft += user.previousMonth.hoursLeft;
+      acc.previousMonthUsedCost += user.previousMonth.usedCostUsd;
+      acc.previousMonthLeftCost += user.previousMonth.leftCostUsd;
+      acc.yesterdayUsed += user.yesterday.hoursUsed;
+      acc.yesterdayCost += user.yesterday.usedCostUsd;
+      acc.allTimeUsed += user.allTime.hoursUsed;
+      acc.allTimeCost += user.allTime.usedCostUsd;
+      return acc;
+    },
+    {
+      users: 0,
+      thisMonthUsed: 0,
+      thisMonthLeft: 0,
+      thisMonthUsedCost: 0,
+      thisMonthLeftCost: 0,
+      previousMonthUsed: 0,
+      previousMonthLeft: 0,
+      previousMonthUsedCost: 0,
+      previousMonthLeftCost: 0,
+      yesterdayUsed: 0,
+      yesterdayCost: 0,
+      allTimeUsed: 0,
+      allTimeCost: 0,
+    },
+  );
+
+  return {
+    thisMonth,
+    previousMonth,
+    yesterday: appCalendarDayIsoKeyForDaysAgo(now, 1),
+    timeZone: "America/New_York",
+    costPerHourCombined: SONIOX_COMBINED_COST_PER_HOUR,
+    totals: {
+      users: totals.users,
+      thisMonth: {
+        hoursUsed: roundAdminHours(totals.thisMonthUsed),
+        hoursLeft: roundAdminHours(totals.thisMonthLeft),
+        usedCostUsd: roundAdminUsd(totals.thisMonthUsedCost),
+        leftCostUsd: roundAdminUsd(totals.thisMonthLeftCost),
+      },
+      previousMonth: {
+        hoursUsed: roundAdminHours(totals.previousMonthUsed),
+        hoursLeft: roundAdminHours(totals.previousMonthLeft),
+        usedCostUsd: roundAdminUsd(totals.previousMonthUsedCost),
+        leftCostUsd: roundAdminUsd(totals.previousMonthLeftCost),
+      },
+      yesterday: {
+        hoursUsed: roundAdminHours(totals.yesterdayUsed),
+        usedCostUsd: roundAdminUsd(totals.yesterdayCost),
+      },
+      allTime: {
+        hoursUsed: roundAdminHours(totals.allTimeUsed),
+        usedCostUsd: roundAdminUsd(totals.allTimeCost),
+      },
+    },
+    users,
+  };
+}
+
+function resolvePaidStartedAt(u: {
+  subscriptionStartedAt: Date | null;
+  subscriptionPeriodEndsAt: Date | null;
+  createdAt: Date;
+}): { at: Date; estimated: boolean } {
+  if (u.subscriptionStartedAt && Number.isFinite(u.subscriptionStartedAt.getTime())) {
+    return { at: u.subscriptionStartedAt, estimated: false };
+  }
+  if (u.subscriptionPeriodEndsAt && Number.isFinite(u.subscriptionPeriodEndsAt.getTime())) {
+    return {
+      at: new Date(u.subscriptionPeriodEndsAt.getTime() - BILLING_FALLBACK_MS),
+      estimated: true,
+    };
+  }
+  return { at: u.createdAt, estimated: true };
+}
+
 function paidBillingWindowForUser(
   u: (typeof usersTable)["$inferSelect"],
   minutesInPeriod: number,
@@ -406,6 +675,7 @@ function stackKeyFromPlanType(planType: string | null | undefined): "soniox" | "
     p === "professional-libre" ||
     p === "trial-soniox-x" ||
     p === "trial-hetzner" ||
+    p === "starter-soniox-x" ||
     p === "basic-soniox-x" ||
     p === "professional-soniox-x"
   ) return "soniox";
@@ -434,6 +704,8 @@ const PLAN_PRICES: Record<string, number> = {
   "trial-libre":       0,
   "trial-hetzner":     0,
   "trial-soniox-x":    0,
+  starter:             35,
+  "starter-soniox-x":  35,
 };
 
 /** Plans the admin picker can assign. Leftover DB values stay valid on save if the user already has them. */
@@ -442,6 +714,7 @@ const ADMIN_ASSIGNABLE_PLAN_TYPES = new Set([
   "basic-hetzner",
   "professional-libre",
   "trial-soniox-x",
+  "starter-soniox-x",
   "basic-soniox-x",
   "professional-soniox-x",
 ]);
@@ -1846,6 +2119,15 @@ ${sql.raw(effectiveSessionSecondsSqlAliasS())}
     })),
     paidSubscribersMonth: paidSubscribersMonth.ok ? paidSubscribersMonth.body : null,
   });
+});
+
+router.get("/analytics/usage-ledger", requireAdmin, async (_req, res) => {
+  try {
+    res.json(await buildUsageLedger());
+  } catch (err) {
+    logger.error({ err }, "GET /api/admin/analytics/usage-ledger failed");
+    res.status(500).json({ error: "Failed to load usage ledger" });
+  }
 });
 
 router.get("/analytics/paid-subscribers", requireAdmin, async (req, res) => {
@@ -3484,8 +3766,7 @@ router.post("/sync-paypal-subscription-by-email", requireAdmin, async (req, res)
     const nextBillingDate = formatEmailDate(periodEnd);
     const sendWelcome = Boolean(forceWelcomeEmail) || !fresh.subscriptionConfirmationSentAt;
     if (sendWelcome) {
-      const planBenefitsLine =
-        effectivePlan === "basic" ? "Your Basic plan includes 5 hours of interpretation per day for 30 days." : undefined;
+      const planBenefitsLine = billingPlanBenefitsLine(effectivePlan);
       const ok = await sendSubscriptionConfirmationEmail(
         userEmail,
         billingPlanTierDisplayName(effectivePlan),

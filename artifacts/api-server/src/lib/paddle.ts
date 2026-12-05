@@ -2,6 +2,7 @@ import { db, usersTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { logger } from "./logger.js";
 import {
+  billingPlanBenefitsLine,
   billingPlanTierDisplayName,
   dbPlanTypeFromPayPalBilling,
   paypalPlanConfig,
@@ -282,8 +283,7 @@ export async function activatePaddlePaidUser(opts: {
   if (!em) return;
   const nextBillingDate = formatEmailDate(opts.periodEnd);
   const planName = billingPlanTierDisplayName(opts.billingPlan);
-  const planBenefitsLine =
-    opts.billingPlan === "basic" ? "Your Basic plan includes 5 hours of interpretation per day for 30 days." : undefined;
+  const planBenefitsLine = billingPlanBenefitsLine(opts.billingPlan);
 
   if (opts.sendConfirmation && !user.subscriptionConfirmationSentAt) {
     const ok = await sendSubscriptionConfirmationEmail(em, planName, nextBillingDate, user.username, user.id, {

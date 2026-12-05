@@ -3,6 +3,7 @@ import { db, usersTable } from "@workspace/db";
 import { eq, sql } from "drizzle-orm";
 import { logger } from "../lib/logger.js";
 import {
+  billingPlanBenefitsLine,
   billingPlanTierDisplayName,
   billingProductKeyFromPlanType,
   createPayPalSubscription,
@@ -113,10 +114,7 @@ async function sendPayPalSubscriptionConfirmationIfNeeded(
           nextBillingDate = formatEmailDate(periodEnd);
         }
       }
-      const planBenefitsLine =
-        confirmPlan === "basic"
-          ? "Your Basic plan includes 5 hours of interpretation per day for 30 days."
-          : undefined;
+      const planBenefitsLine = billingPlanBenefitsLine(confirmPlan);
       const ok = await sendSubscriptionConfirmationEmail(
         em,
         billingPlanTierDisplayName(confirmPlan),
@@ -629,7 +627,7 @@ router.post("/paypal-webhook", async (req, res) => {
           }
           const subPlan = (renewedUser.subscriptionPlan ?? "") as string;
           const tier: BillingPlanType | null =
-            subPlan === "basic" || subPlan === "professional" || subPlan === "platinum"
+            subPlan === "starter" || subPlan === "basic" || subPlan === "professional" || subPlan === "platinum"
               ? (subPlan as BillingPlanType)
               : null;
           const planName = tier ? billingPlanTierDisplayName(tier) : "Subscription";
@@ -638,8 +636,7 @@ router.post("/paypal-webhook", async (req, res) => {
             nextBillingDate = formatEmailDate(periodEnd);
           }
           if (!renewedUser.subscriptionConfirmationSentAt) {
-            const planBenefitsLine =
-              tier === "basic" ? "Your Basic plan includes 5 hours of interpretation per day for 30 days." : undefined;
+            const planBenefitsLine = tier ? billingPlanBenefitsLine(tier) : undefined;
             const ok = await sendSubscriptionConfirmationEmail(
               em,
               planName,

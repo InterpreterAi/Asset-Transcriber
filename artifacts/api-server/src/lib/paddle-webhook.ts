@@ -21,7 +21,7 @@ function asRecord(v: unknown): Record<string, unknown> {
 }
 
 function isBillingPlan(v: unknown): v is BillingPlanType {
-  return v === "basic" || v === "professional" || v === "platinum";
+  return v === "starter" || v === "basic" || v === "professional" || v === "platinum";
 }
 
 async function resolveUserId(data: unknown, customerId: string, subscriptionId: string): Promise<number> {

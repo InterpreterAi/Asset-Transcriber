@@ -506,6 +506,7 @@ function adminPlanChipLabel(plan: string): string {
 function defaultDailyLimitForAdminPlan(planType: string): number {
   const p = (planType ?? "").trim().toLowerCase();
   if (isTrialLikePlanType(p)) return 120;
+  if (p === "starter" || p === "starter-soniox-x") return 180;
   if (
     p === "basic" ||
     p === "basic-openai" ||

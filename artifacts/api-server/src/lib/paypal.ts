@@ -110,12 +110,26 @@ export function inferPlanTypeFromPayPalPlanId(planId: string): BillingPlanType |
   return null;
 }
 
-/** Display name for PayPal billing tier keys (Basic / Professional / Platinum). */
+/** Display name for PayPal billing tier keys (Starter / Basic / Professional / Platinum). */
 export function billingPlanTierDisplayName(plan: BillingPlanType): string {
   if (plan === "starter") return "Starter";
   if (plan === "basic") return "Basic";
   if (plan === "professional") return "Professional";
   return "Platinum";
+}
+
+/** Confirmation-email line for a paid public plan. Starter is the same Soniox X stack as Basic, at 3 hours/day. */
+export function billingPlanBenefitsLine(plan: BillingPlanType): string | undefined {
+  if (plan === "starter") {
+    return "Your Starter plan includes 3 hours of interpretation per day, 90 hours per month.";
+  }
+  if (plan === "basic") {
+    return "Your Basic plan includes 5 hours of interpretation per day, 150 hours per month.";
+  }
+  if (plan === "professional") {
+    return "Your Professional plan includes unlimited interpretation.";
+  }
+  return undefined;
 }
 
 /** Subscription or webhook `resource` object — resolves `plan_id` including nested `plan.id`. */

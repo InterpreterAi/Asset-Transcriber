@@ -283,11 +283,11 @@ export function effectivePlanTypeForTranslation(user: User): string {
   const originalPlanWasOpenAi = p.includes("openai");
   if (
     sub === "active" &&
-    (sp === "basic" || sp === "professional" || sp === "platinum" || sp === "unlimited") &&
+    (sp === "starter" || sp === "basic" || sp === "professional" || sp === "platinum" || sp === "unlimited") &&
     isTrialLikePlanType(user.planType)
   ) {
-    if (sp === "basic" || sp === "professional") {
-      return dbPlanTypeFromPayPalBilling(sp, p);
+    if (sp === "starter" || sp === "basic" || sp === "professional") {
+      return dbPlanTypeFromPayPalBilling(sp as "starter" | "basic" | "professional", p);
     }
     // Trial-like + active PayPal: mirror billing mapping even while plan_type lags.
     if (p === "trial-libre") {

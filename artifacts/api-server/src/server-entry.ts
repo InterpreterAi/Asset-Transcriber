@@ -1,7 +1,7 @@
 import { runMigrations } from "stripe-replit-sync";
 import { getStripeSync } from "./lib/stripeClient.js";
 import { db, pool, resolvedDatabaseUrl, usersTable } from "@workspace/db";
-import { eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { hashPassword } from "./lib/password.js";
 import app from "./app.js";
 import { logger } from "./lib/logger.js";
@@ -591,9 +591,8 @@ async function initStripe() {
 }
 
 // ── Ensure at least one admin exists; apply ADMIN_PASSWORD to every admin row ─
-// If any isAdmin user exists but none have username "admin", the old logic never
-// synced ADMIN_PASSWORD — password login then fails. When ADMIN_PASSWORD is set,
-// we update password_hash for ALL is_admin users on each boot (Railway recovery).
+// Password sync never changes plan_type or daily_limit_minutes.
+// Existing admins stay on Trial Soniox X; the daily hour cap is whatever was last saved.
 async function ensureAdminUser() {
   try {
     const adminPassword = process.env.ADMIN_PASSWORD?.trim();
@@ -621,16 +620,16 @@ async function ensureAdminUser() {
         isAdmin: true,
         isActive: true,
         emailVerified: true,
-        planType: "platinum",
+        planType: "trial-soniox-x",
         trialStartedAt: now,
         trialEndsAt: new Date("2099-12-31"),
-        dailyLimitMinutes: 9999,
+        dailyLimitMinutes: TRIAL_DAILY_LIMIT_MINUTES,
         minutesUsedToday: 0,
         totalMinutesUsed: 0,
         totalSessions: 0,
         lastUsageResetAt: now,
       });
-      logger.info({ email: adminEmail }, "Admin user created (no admin existed)");
+      logger.info({ email: adminEmail }, "Admin user created on Trial Soniox X (no admin existed)");
       return;
     }
 
@@ -641,39 +640,30 @@ async function ensureAdminUser() {
         .set({
           passwordHash,
           isActive: true,
-          planType: "platinum",
-          dailyLimitMinutes: 9999,
-          trialEndsAt: new Date("2099-12-31"),
         })
         .where(eq(usersTable.isAdmin, true))
         .returning({ id: usersTable.id });
       logger.info(
         { updatedAdminCount: updated.length },
-        "ADMIN_PASSWORD applied to all isAdmin users (use this Railway secret as the login password)",
+        "ADMIN_PASSWORD applied to all isAdmin users (plan and daily hours left unchanged)",
       );
-      return;
     }
 
-    // No ADMIN_PASSWORD: still normalize plan for legacy row username=admin if present.
-    const [named] = await db
-      .select()
-      .from(usersTable)
-      .where(eq(usersTable.username, "admin"))
-      .limit(1);
-    if (!named) return;
-
-    if (named.planType !== "platinum" || named.dailyLimitMinutes < 9999) {
-      await db
-        .update(usersTable)
-        .set({
-          planType: "platinum",
-          dailyLimitMinutes: 9999,
-          trialEndsAt: new Date("2099-12-31"),
-          isAdmin: true,
-          isActive: true,
-        })
-        .where(eq(usersTable.username, "admin"));
-      logger.info("Admin user upgraded to platinum plan (no ADMIN_PASSWORD in env)");
+    // Keep admin accounts on Trial Soniox X. Never rewrite daily_limit_minutes —
+    // that value is whatever was last saved in the admin user editor.
+    const pinned = await db
+      .update(usersTable)
+      .set({ planType: "trial-soniox-x", isActive: true })
+      .where(and(
+        eq(usersTable.isAdmin, true),
+        sql`${usersTable.planType} is distinct from 'trial-soniox-x'`,
+      ))
+      .returning({ id: usersTable.id });
+    if (pinned.length > 0) {
+      logger.info(
+        { pinnedAdminCount: pinned.length },
+        "Admin accounts set back to trial-soniox-x; daily hours were not changed",
+      );
     }
   } catch (err) {
     logger.error({ err }, "Failed to ensure admin user");

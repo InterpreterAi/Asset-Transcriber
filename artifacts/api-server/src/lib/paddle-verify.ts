@@ -102,7 +102,7 @@ export function extractPaddleCustomPlan(data: unknown): BillingPlanType | null {
   const rec = asRecord(data);
   const custom = asRecord(rec.custom_data);
   const raw = String(custom.plan_type ?? custom.planType ?? "").trim().toLowerCase();
-  if (raw === "basic" || raw === "professional" || raw === "platinum") return raw;
+  if (raw === "starter" || raw === "basic" || raw === "professional" || raw === "platinum") return raw;
   return null;
 }
 
