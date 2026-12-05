@@ -45,10 +45,10 @@ export default function ReferralsPage() {
     if (!meFetched || meLoading) return;
     if (!me) {
       if (meError instanceof ApiError && meError.status === 401) {
-        setLocation(loginUrlForReturnTo());
+        setLocation(loginUrlForReturnTo(), { replace: true });
         return;
       }
-      if (!meError) setLocation(loginUrlForReturnTo());
+      if (!meError) setLocation(loginUrlForReturnTo(), { replace: true });
       return;
     }
     setLoading(true);

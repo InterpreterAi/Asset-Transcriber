@@ -120,10 +120,11 @@ export function extractPaddlePriceId(data: unknown): string {
 
 export function billingPlanFromAllowlistedPriceIds(
   priceId: string | null | undefined,
-  allowlist: { basic: string; professional: string },
+  allowlist: { starter?: string; basic: string; professional: string },
 ): BillingPlanType | null {
   const id = (priceId ?? "").trim();
   if (!id) return null;
+  if (allowlist.starter && id === allowlist.starter) return "starter";
   if (allowlist.basic && id === allowlist.basic) return "basic";
   if (allowlist.professional && id === allowlist.professional) return "professional";
   return null;

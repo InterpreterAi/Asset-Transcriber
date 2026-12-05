@@ -15,10 +15,18 @@ const UPGRADE_PLAN_COPY: Record<
   PricingPlanKey,
   { name: string; priceLabel: string; hours: string; chooseLabel: string; features: readonly string[]; highlight: boolean }
 > = {
+  starter: {
+    name: "Starter",
+    priceLabel: "$35",
+    hours: "3 hours per day · 90 hours per month",
+    chooseLabel: "Choose Starter — $35/month",
+    highlight: true,
+    features: BASIC_FEATURES,
+  },
   basic: {
     name: "Basic",
     priceLabel: "$59",
-    hours: "Up to 5 interpreting hours per day",
+    hours: "5 hours per day · 150 hours per month",
     chooseLabel: "Choose Basic — $59/month",
     highlight: false,
     features: BASIC_FEATURES,
@@ -85,7 +93,7 @@ export function UpgradePlanModal(props: {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-md p-4">
-      <div className="relative w-full max-w-[46rem] max-h-[90vh] overflow-y-auto rounded-2xl border border-white/10 bg-[#0a1220] text-white shadow-[0_24px_80px_rgba(0,0,0,0.55)]">
+      <div className="relative w-full max-w-5xl max-h-[92vh] overflow-y-auto rounded-2xl border border-white/10 bg-[#0a1220] text-white shadow-[0_24px_80px_rgba(0,0,0,0.55)]">
         <div className="pointer-events-none absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-sky-400/50 to-transparent" />
 
         <div className="flex items-start justify-between gap-4 px-6 sm:px-8 pt-6 pb-5">
@@ -117,9 +125,9 @@ export function UpgradePlanModal(props: {
                 Manage subscription
               </p>
               <p className="text-[13px] text-slate-300 leading-relaxed">
-                {isPaddleSubscriber
-                  ? "Update your card, download invoices, change plan, or cancel in the Paddle billing portal — same as typical SaaS billing."
-                  : "You’re on PayPal. Manage Autopay there, or switch to card (Paddle) for payment method, invoices, and plan controls in one place."}
+          {isPaddleSubscriber
+            ? "Update your card, download invoices, or cancel in the billing portal. To switch plans, pick one below. That updates this subscription. A second plan is not added."
+            : "You’re on PayPal. Manage Autopay there, or pick another plan below. The change stays on this PayPal subscription."}
               </p>
               <div className="flex flex-col sm:flex-row gap-2">
                 {props.onOpenManageBilling && (
@@ -174,7 +182,7 @@ export function UpgradePlanModal(props: {
           <div
             className={cn(
               "grid gap-4",
-              props.planKeys.length >= 2 ? "sm:grid-cols-2" : "sm:grid-cols-1 max-w-sm mx-auto",
+              props.planKeys.length >= 3 ? "lg:grid-cols-3" : props.planKeys.length >= 2 ? "sm:grid-cols-2" : "sm:grid-cols-1 max-w-sm mx-auto",
             )}
           >
             {props.planKeys.map((key) => {
@@ -231,57 +239,60 @@ export function UpgradePlanModal(props: {
             })}
           </div>
 
-          {/* Paddle downgrade: change plan in portal. Upgrades / new plans still use card checkout. */}
-          {isPaddleSubscriber && props.isDowngradeFlow ? (
-            <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 sm:p-6 space-y-2">
-              <p className="text-[13px] text-slate-300 leading-relaxed">
-                Plan changes, payment method, and cancellation for card subscribers are handled in the{" "}
-                <span className="text-white font-medium">Paddle billing portal</span> above — no second checkout needed.
-              </p>
-            </div>
-          ) : (
-            <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 sm:p-6 space-y-3.5">
-              {props.paddleEnabled ? (
-                <>
-                  <div className="flex items-center justify-between gap-3">
-                    <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-slate-400">
-                      {isPayPalSubscriber ? "Pay by card (recommended)" : "Pay by card"}
-                    </p>
-                    <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
-                      <Lock className="w-3 h-3" />
-                      Secure checkout
-                    </span>
-                  </div>
-                  <PayByCardButton onClick={payWithCard} disabled={payDisabled} loading={paddleBusy} />
-                  <AcceptedCardMethods onPayByCard={payWithCard} disabled={payDisabled} />
-                  <p className="text-center text-[11px] text-slate-500">
-                    {selected
-                      ? isPayPalSubscriber
-                        ? "Opens Paddle checkout. After payment, PayPal billing is cancelled automatically."
-                        : "Opens Paddle checkout. Apple Pay and Google Pay appear when your device supports them."
-                      : "Select a plan, then pay by card."}
-                  </p>
-
-                  {!isPayPalSubscriber && (
-                    <>
-                      <div className="flex items-center gap-3 py-0.5">
-                        <div className="h-px flex-1 bg-white/10" />
-                        <p className="text-[11px] uppercase tracking-[0.16em] text-slate-500">or</p>
-                        <div className="h-px flex-1 bg-white/10" />
-                      </div>
-
-                      <PayPalCheckoutButton onClick={payWithPayPal} disabled={payDisabled} loading={paypalBusy} />
-                      <p className="text-center text-[11px] text-slate-500">
-                        Card billing (Paddle) is the default for invoices and payment-method management
-                      </p>
-                    </>
-                  )}
-                </>
-              ) : (
+          {/* Existing subscribers change the one subscription. New subscribers check out. */}
+          <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 sm:p-6 space-y-3.5">
+            {isPayPalSubscriber ? (
+              <>
+                <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-slate-400">
+                  Change this PayPal plan
+                </p>
                 <PayPalCheckoutButton onClick={payWithPayPal} disabled={payDisabled} loading={paypalBusy} />
-              )}
-            </div>
-          )}
+                <p className="text-center text-[11px] text-slate-500">
+                  {selected
+                    ? "PayPal updates the subscription you already have. A second plan is not added."
+                    : "Select a plan, then continue on PayPal."}
+                </p>
+              </>
+            ) : props.paddleEnabled ? (
+              <>
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-slate-400">
+                    {isPaddleSubscriber ? "Confirm plan change" : "Pay by card"}
+                  </p>
+                  <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+                    <Lock className="w-3 h-3" />
+                    Secure checkout
+                  </span>
+                </div>
+                <PayByCardButton onClick={payWithCard} disabled={payDisabled} loading={paddleBusy} />
+                {!isPaddleSubscriber && (
+                  <AcceptedCardMethods onPayByCard={payWithCard} disabled={payDisabled} />
+                )}
+                <p className="text-center text-[11px] text-slate-500">
+                  {selected
+                    ? isPaddleSubscriber
+                      ? "Updates the card subscription you already have. You stay on one plan."
+                      : "Opens secure checkout. Apple Pay and Google Pay appear when your device supports them."
+                    : "Select a plan, then continue."}
+                </p>
+                {!isPaddleSubscriber && (
+                  <>
+                    <div className="flex items-center gap-3 py-0.5">
+                      <div className="h-px flex-1 bg-white/10" />
+                      <p className="text-[11px] uppercase tracking-[0.16em] text-slate-500">or</p>
+                      <div className="h-px flex-1 bg-white/10" />
+                    </div>
+                    <PayPalCheckoutButton onClick={payWithPayPal} disabled={payDisabled} loading={paypalBusy} />
+                    <p className="text-center text-[11px] text-slate-500">
+                      Card billing is the default for invoices and payment-method management
+                    </p>
+                  </>
+                )}
+              </>
+            ) : (
+              <PayPalCheckoutButton onClick={payWithPayPal} disabled={payDisabled} loading={paypalBusy} />
+            )}
+          </div>
 
           <p className="text-center text-[12px] text-slate-500">
             Cancel anytime.{" "}

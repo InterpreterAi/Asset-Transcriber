@@ -88,6 +88,7 @@ export function paddleWebhookSecret(): string {
 }
 
 export function paddlePriceIdForPlan(plan: BillingPlanType): string {
+  if (plan === "starter") return envTrim("PADDLE_PRICE_ID_STARTER");
   if (plan === "basic") return envTrim("PADDLE_PRICE_ID_BASIC");
   if (plan === "professional") return envTrim("PADDLE_PRICE_ID_PROFESSIONAL");
   return envTrim("PADDLE_PRICE_ID_PLATINUM");
@@ -96,6 +97,7 @@ export function paddlePriceIdForPlan(plan: BillingPlanType): string {
 /** Server allowlist: Paddle price ID → public catalog only (Basic $59 / Professional $99). */
 export function billingPlanFromPaddlePriceId(priceId: string | null | undefined): BillingPlanType | null {
   return billingPlanFromAllowlistedPriceIds(priceId, {
+    starter: envTrim("PADDLE_PRICE_ID_STARTER"),
     basic: envTrim("PADDLE_PRICE_ID_BASIC"),
     professional: envTrim("PADDLE_PRICE_ID_PROFESSIONAL"),
   });
@@ -111,6 +113,7 @@ export function paddlePublicConfig() {
     environment: paddleEnvironment(),
     clientToken: paddleClientToken(),
     prices: {
+      starter: paddlePriceIdForPlan("starter") || null,
       basic: paddlePriceIdForPlan("basic") || null,
       professional: paddlePriceIdForPlan("professional") || null,
     },
@@ -444,6 +447,38 @@ export async function cancelPaddleSubscription(
     if (/canceled|cancelled|not found/i.test(msg)) return true;
     throw err;
   }
+}
+
+/** Replace the price on the one active Paddle subscription. Does not open a second subscription. */
+export async function replaceActivePaddlePlan(opts: {
+  userId: number;
+  subscriptionId: string;
+  customerId: string | null;
+  planType: BillingPlanType;
+}): Promise<void> {
+  const priceId = paddlePriceIdForPlan(opts.planType);
+  if (!priceId) throw new PaddleApiError(`Paddle price is not configured for ${opts.planType}`, 503);
+  const json = await paddleFetch<{ data?: unknown }>(
+    `/subscriptions/${encodeURIComponent(opts.subscriptionId.trim())}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({
+        items: [{ price_id: priceId, quantity: 1 }],
+        proration_billing_mode: "prorated_immediately",
+      }),
+    },
+  );
+  const updated = json.data ?? json;
+  const { startAt, periodEnd } = extractPaddlePeriod(updated);
+  await activatePaddlePaidUser({
+    userId: opts.userId,
+    billingPlan: opts.planType,
+    customerId: extractPaddleCustomerId(updated) || opts.customerId,
+    subscriptionId: opts.subscriptionId,
+    startAt,
+    periodEnd,
+    sendConfirmation: false,
+  });
 }
 
 export async function createPaddleCheckoutTransaction(opts: {

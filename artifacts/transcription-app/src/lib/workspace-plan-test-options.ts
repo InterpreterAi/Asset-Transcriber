@@ -20,6 +20,7 @@ export type WorkspacePlanTestOption = {
 
 export const ADMIN_PLAN_PICKER_SONIOX_X: readonly WorkspacePlanTestOption[] = [
   { planType: "trial-soniox-x", label: "Trial Soniox X", group: "trial" },
+  { planType: "starter-soniox-x", label: "Starter Soniox X", group: "paid" },
   { planType: "basic-soniox-x", label: "Basic Soniox X", group: "paid" },
   { planType: "professional-soniox-x", label: "Professional Soniox X", group: "paid" },
 ];
@@ -43,6 +44,7 @@ const PAID_OPTIONS_ADMIN: readonly WorkspacePlanTestOption[] = [
 /** Customers / non-admin testers: tier names only, Soniox X public defaults. */
 const USER_PLAN_OPTIONS: readonly WorkspacePlanTestOption[] = [
   { planType: "trial-soniox-x", label: "Trial", group: "trial" },
+  { planType: "starter-soniox-x", label: "Starter", group: "paid" },
   { planType: "basic-soniox-x", label: "Basic", group: "paid" },
   { planType: "professional-soniox-x", label: "Professional", group: "paid" },
 ];

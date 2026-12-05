@@ -19,7 +19,7 @@ export default function PricingPage() {
             Pricing
           </motion.p>
           <motion.h1 {...marketingFade(0.05)} className="text-3xl sm:text-4xl lg:text-[2.65rem] font-semibold tracking-tight">
-            Calm, transparent plans
+            Simple monthly plans
           </motion.h1>
           <motion.p {...marketingFade(0.1)} className="mt-4 text-lg text-slate-300 max-w-2xl leading-relaxed">
             Built for professional interpreters across OPI and VRI-style workflows with enterprise-minded security practices.
@@ -29,7 +29,7 @@ export default function PricingPage() {
         <div className="max-w-6xl mx-auto px-4 sm:px-6 pb-8">
           <motion.div
             {...marketingFade(0)}
-            className="grid grid-cols-1 md:grid-cols-2 gap-6 lg:gap-8 max-w-3xl mx-auto md:items-stretch"
+            className="grid grid-cols-1 md:grid-cols-3 gap-4 max-w-5xl mx-auto md:items-stretch"
           >
             {PRICING_PLANS.map((plan, i) => (
               <motion.div
@@ -49,7 +49,9 @@ export default function PricingPage() {
                   <span className="text-4xl sm:text-[2.75rem] font-semibold tracking-tight">{plan.priceLabel}</span>
                   <span className="text-slate-400 text-sm font-medium">/mo</span>
                 </div>
-                <p className="mt-2 text-sm text-slate-400 leading-relaxed min-h-[2.5rem]">{plan.tagline}</p>
+                <p className="mt-3 text-sm text-white">{plan.dailyHoursLabel}</p>
+                <p className="text-xs text-white/45 mt-0.5">{plan.monthlyHoursLabel}</p>
+                <p className="mt-2 text-sm text-slate-400 leading-relaxed">{plan.tagline}</p>
                 <ul className="mt-8 space-y-3 flex-1">
                   {plan.features.slice(0, 7).map((f) => (
                     <li key={f} className="flex gap-3 text-sm leading-snug text-slate-200">
@@ -90,6 +92,7 @@ export default function PricingPage() {
               <thead>
                 <tr className="border-b border-white/10">
                   <th className="py-4 pl-6 pr-4 font-semibold text-slate-300 w-[45%]">Capability</th>
+                  <th className="py-4 px-4 font-semibold text-slate-300">Starter</th>
                   <th className="py-4 px-4 font-semibold text-slate-300">Basic</th>
                   <th className="py-4 pr-6 pl-4 font-semibold text-cyan-300">Professional</th>
                 </tr>
@@ -98,6 +101,7 @@ export default function PricingPage() {
                 {PRICING_COMPARISON_ROWS.map((row, idx) => (
                   <tr key={row.label} className={idx % 2 === 0 ? "bg-white/[0.02]" : "bg-transparent"}>
                     <td className="py-3.5 pl-6 pr-4 text-slate-400">{row.label}</td>
+                    <td className="py-3.5 px-4 text-slate-200">{row.starter}</td>
                     <td className="py-3.5 px-4 text-slate-200">{row.basic}</td>
                     <td className="py-3.5 pr-6 pl-4 font-medium text-white">{row.professional}</td>
                   </tr>

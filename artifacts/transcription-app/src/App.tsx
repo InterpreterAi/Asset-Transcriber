@@ -78,7 +78,7 @@ function RootRedirect() {
   useEffect(() => {
     if (isLoading) return;
     if (user) {
-      setLocation("/workspace");
+      setLocation("/workspace", { replace: true });
     }
   }, [user, isLoading, setLocation]);
 

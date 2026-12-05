@@ -1,30 +1,34 @@
 /**
- * Pricing copy shared by the public landing page and the in-app upgrade modal.
- * Customer-facing catalog is Basic + Professional only (Platinum remains admin-only).
+ * Pricing copy shared by the public landing page, /pricing, and the in-app upgrade modal.
+ * Customer-facing catalog is Starter + Basic + Professional (Platinum remains admin-only).
+ * Starter is the Soniox X stack (`starter-soniox-x`). Customers only see the name Starter.
  */
 
 import { WORKSPACE_LANGUAGE_COUNT } from "./workspace-languages";
 
 export const SUPPORTED_LANGUAGES_FEATURE = `${WORKSPACE_LANGUAGE_COUNT}+ supported languages`;
 
-export const PRICING_SHARED_FEATURES_SECTION_TITLE = "Core features";
+export const PRICING_SHARED_FEATURES_SECTION_TITLE = "On every plan";
 
 export const PRICING_SHARED_FEATURES: readonly string[] = [
-  "Real-time transcription",
+  "Real-time transcription and translation",
   "Speaker identification",
   "Tab audio capture",
-  "Personal glossary support",
+  "Personal glossary",
   SUPPORTED_LANGUAGES_FEATURE,
 ];
 
 /** Customer-facing plan keys (Platinum is not sold on the website). */
-export type PricingPlanKey = "basic" | "professional";
+export type PricingPlanKey = "starter" | "basic" | "professional";
 
 export type PricingPlanDefinition = {
   key: PricingPlanKey;
   name: string;
   priceLabel: string;
   priceAmount: number;
+  monthlyHours: number;
+  dailyHoursLabel: string;
+  monthlyHoursLabel: string;
   tagline: string;
   highlight: boolean;
   features: readonly string[];
@@ -32,33 +36,52 @@ export type PricingPlanDefinition = {
 
 export const PRICING_COMPARISON_ROWS: readonly {
   label: string;
+  starter: string;
   basic: string;
   professional: string;
 }[] = [
-  { label: "Best for", basic: "Periodic sessions", professional: "Daily practice" },
-  { label: "Daily platform time", basic: "Up to 5 hours", professional: "Unlimited" },
-  { label: "OPI & VRI-style workflows", basic: "Included", professional: "Included" },
-  { label: "Real-time transcription", basic: "Yes", professional: "Yes" },
-  { label: "Speaker separation", basic: "Yes", professional: "Yes" },
-  { label: "Tab audio capture", basic: "Yes", professional: "Yes" },
-  { label: "Personal glossary", basic: "Yes", professional: "Yes" },
+  { label: "Best for", starter: "A few sessions a week", basic: "Regular interpreting days", professional: "Full-time practice" },
+  { label: "Real-time transcription", starter: "Yes", basic: "Yes", professional: "Yes" },
+  { label: "Real-time translation", starter: "Yes", basic: "Yes", professional: "Yes" },
+  { label: "Daily platform time", starter: "3 hours", basic: "5 hours", professional: "Unlimited" },
+  { label: "Hours per month", starter: "90 hours", basic: "150 hours", professional: "Unlimited" },
+  { label: "OPI and VRI workflows", starter: "Included", basic: "Included", professional: "Included" },
+  { label: "Speaker separation", starter: "Yes", basic: "Yes", professional: "Yes" },
+  { label: "Personal glossary", starter: "Yes", basic: "Yes", professional: "Yes" },
 ];
 
 export const PRICING_PLANS: readonly PricingPlanDefinition[] = [
+  {
+    key: "starter",
+    name: "Starter",
+    priceLabel: "$35",
+    priceAmount: 35,
+    monthlyHours: 90,
+    dailyHoursLabel: "3 hours per day",
+    monthlyHoursLabel: "90 hours per month",
+    tagline: "For interpreters who work a few sessions a week.",
+    highlight: true,
+    features: [
+      "Up to 3 hours of interpreting per day",
+      "90 hours per month",
+      "Real-time translation",
+      SUPPORTED_LANGUAGES_FEATURE,
+    ],
+  },
   {
     key: "basic",
     name: "Basic",
     priceLabel: "$59",
     priceAmount: 59,
-    tagline: "For occasional interpreting sessions",
+    monthlyHours: 150,
+    dailyHoursLabel: "5 hours per day",
+    monthlyHoursLabel: "150 hours per month",
+    tagline: "For longer days and a steadier calendar.",
     highlight: false,
     features: [
-      "All core features included",
       "Up to 5 hours of interpreting per day",
-      "Real-time transcription",
-      "Speaker identification",
-      "Tab audio capture",
-      "Personal glossary support",
+      "150 hours per month",
+      "Real-time translation",
       SUPPORTED_LANGUAGES_FEATURE,
     ],
   },
@@ -67,15 +90,15 @@ export const PRICING_PLANS: readonly PricingPlanDefinition[] = [
     name: "Professional",
     priceLabel: "$99",
     priceAmount: 99,
-    tagline: "Best for interpreters working daily",
-    highlight: true,
+    monthlyHours: 360,
+    dailyHoursLabel: "Unlimited",
+    monthlyHoursLabel: "Unlimited",
+    tagline: "For interpreters working full days.",
+    highlight: false,
     features: [
-      "All core features included",
       "Unlimited interpreting hours",
-      "Real-time transcription",
-      "Speaker identification",
-      "Tab audio capture",
-      "Personal glossary support",
+      "Built for daily professional use",
+      "Real-time translation",
       SUPPORTED_LANGUAGES_FEATURE,
     ],
   },

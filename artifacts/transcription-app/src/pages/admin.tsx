@@ -1332,11 +1332,11 @@ export default function Admin() {
     }
     if (!me) {
       if (meError && !(meError instanceof ApiError)) return;
-      setLocation(loginUrlForReturnTo("/admin"));
+      setLocation(loginUrlForReturnTo("/admin"), { replace: true });
       return;
     }
     if (!me.isAdmin) {
-      setLocation("/workspace");
+      setLocation("/workspace", { replace: true });
     }
   }, [me, meLoading, meFetched, meError, meTimedOut, setLocation]);
 
@@ -1694,7 +1694,7 @@ export default function Admin() {
             </button>
           </div>
           <button
-            onClick={() => { setSidebarOpen(false); setLocation("/"); }}
+            onClick={() => { setSidebarOpen(false); setLocation("/workspace"); }}
             className="w-full flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
           >
             <ArrowLeft className="w-3 h-3 shrink-0" /> Back to Workspace
@@ -1804,8 +1804,8 @@ export default function Admin() {
                     icon: <Users className="w-4 h-4" />,
                     color: "text-primary bg-primary/10",
                   },
-                  { label: "Active Now",     value: stats?.activeUsers ?? 0,              icon: <Activity className="w-4 h-4" />,   color: "text-blue-700 bg-blue-100/80 dark:text-blue-300 dark:bg-blue-500/15",   sub: "last 5 min" },
-                  { label: "Active Today",   value: stats?.dailyActiveUsers ?? 0,         icon: <TrendingUp className="w-4 h-4" />, color: "text-emerald-700 bg-emerald-100/80 dark:text-emerald-300 dark:bg-emerald-500/15" },
+                  { label: "Active Now",     value: stats?.activeUsers ?? 0,              icon: <Activity className="w-4 h-4" />,   color: "text-blue-700 bg-blue-100/80 dark:text-blue-300 dark:bg-blue-500/15",   sub: "in a session" },
+                  { label: "Active Today",   value: stats?.dailyActiveUsers ?? 0,         icon: <TrendingUp className="w-4 h-4" />, color: "text-emerald-700 bg-emerald-100/80 dark:text-emerald-300 dark:bg-emerald-500/15", sub: "took a session" },
                   { label: "Min Today",      value: formatMinutes(stats?.minutesToday ?? 0), icon: <Clock className="w-4 h-4" />,   color: "text-orange-700 bg-orange-100/80 dark:text-orange-300 dark:bg-orange-500/15" },
                   { label: "Min This Week",  value: formatMinutes(stats?.minutesWeek ?? 0),  icon: <Calendar className="w-4 h-4" />,color: "text-violet-700 bg-violet-100/80 dark:text-violet-300 dark:bg-violet-500/15" },
                   { label: "Min This Month", value: formatMinutes(stats?.minutesMonth ?? 0), icon: <Calendar className="w-4 h-4" />,color: "text-pink-700 bg-pink-100/80 dark:text-pink-300 dark:bg-pink-500/15" },
@@ -2155,7 +2155,7 @@ export default function Admin() {
           const filtered = eventTypeFilter === "all" ? events : events.filter(e => e.type === eventTypeFilter);
 
           const metricCards = [
-            { label: "Active Users",           value: m?.activeUsers ?? 0,             sub: "last 5 min",   icon: <Activity className="w-4 h-4" />,    color: "text-blue-700 bg-blue-100/80 dark:text-blue-300 dark:bg-blue-500/15",      alert: false },
+            { label: "Active Users",           value: m?.activeUsers ?? 0,             sub: "in a session",   icon: <Activity className="w-4 h-4" />,    color: "text-blue-700 bg-blue-100/80 dark:text-blue-300 dark:bg-blue-500/15",      alert: false },
             { label: "Active Sessions",        value: m?.activeSessions ?? 0,          sub: "live now",     icon: <Radio className="w-4 h-4" />,       color: "text-red-600 bg-red-50 dark:text-red-300 dark:bg-red-500/15",        alert: (m?.activeSessions ?? 0) > 0 },
             { label: "Failed Logins Today",    value: m?.failedLoginsToday ?? 0,       sub: "since midnight", icon: <XCircle className="w-4 h-4" />,   color: "text-red-600 bg-red-50 dark:text-red-300 dark:bg-red-500/15",        alert: (m?.failedLoginsToday ?? 0) >= 5 },
             { label: "Successful Logins",      value: m?.successfulLoginsToday ?? 0,   sub: "since midnight", icon: <LogIn className="w-4 h-4" />,     color: "text-emerald-700 bg-emerald-100/80 dark:text-emerald-300 dark:bg-emerald-500/15", alert: false },
@@ -2499,7 +2499,7 @@ export default function Admin() {
                   )}
                   {paidCalendarMonthRollup && (
                     <p className="text-[11px] leading-snug text-emerald-900/85 dark:text-emerald-100/90">
-                      Calendar month:{" "}
+                      Calendar month, every session on any plan:{" "}
                       <span className="font-semibold tabular-nums">{paidCalendarMonthRollup.totalHoursUsedThisCalendarMonth} h</span>
                       {" "}· est Soniox{" "}
                       <span className="font-semibold tabular-nums">

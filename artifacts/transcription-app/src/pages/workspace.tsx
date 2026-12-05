@@ -53,7 +53,7 @@ export default function WorkspacePage() {
     if (isLoading && !loadTimedOut) return;
     if (user) return;
     if (planType) return;
-    setLocation(loginUrlForReturnTo());
+    setLocation(loginUrlForReturnTo(), { replace: true });
   }, [isLoading, loadTimedOut, user, planType, setLocation]);
 
   if (isLoading && !loadTimedOut && !planType) {

@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   AreaChart, Area, BarChart, Bar, PieChart, Pie, Cell,
@@ -82,6 +82,7 @@ interface PaidSubscriberReport {
   costPerHourCombined: number;
   totals: {
     paidUsers: number;
+    sessions?: number;
     monthsPaid: number;
     hoursEntitled: number;
     hoursUsed: number;
@@ -99,6 +100,7 @@ interface PaidSubscriberReport {
     subscribedAt: string;
     paidStartEstimated?: boolean;
     monthsPaid: number;
+    sessions?: number;
     dailyCapHours: number;
     hoursEntitled: number;
     hoursUsed: number;
@@ -121,6 +123,7 @@ interface ExtendedData {
     totalCost: number;
     sessions: number;
     uniqueUsers: number;
+    hoursUsed?: number;
   };
   efficiency: {
     costPerSession: number;
@@ -193,28 +196,12 @@ function fmtUsd(n: number) {
 
 function paidPlanLabel(planType: string): string {
   const t = workspacePlanTierKey(planType);
+  if (t === "trial") return "Trial";
+  if (t === "starter") return "Starter";
   if (t === "basic") return "Basic";
   if (t === "professional") return "Professional";
   if (t === "platinum") return "Platinum";
-  return "Paid";
-}
-
-function fmtDailyCapHours(h: number): string {
-  if (h <= 0) return "—";
-  return `${h}h / day`;
-}
-
-function fmtHoursCell(n: number | null | undefined): string {
-  if (n == null) return "—";
-  return `${n} h`;
-}
-
-function fmtMonthLabel(ym: string): string {
-  try {
-    return format(parseISO(`${ym}-01`), "MMM yyyy");
-  } catch {
-    return ym;
-  }
+  return planType || "—";
 }
 
 // ── Design tokens ─────────────────────────────────────────────────────────────
@@ -349,7 +336,7 @@ function UsageBar({ pct }: { pct: number }) {
 
 const PAID_MODE_OPTIONS: { key: PaidSubMode; label: string }[] = [
   { key: "month", label: "Specific month" },
-  { key: "since_subscribe", label: "Since subscribed" },
+  { key: "since_subscribe", label: "All time" },
   { key: "custom", label: "Custom dates" },
 ];
 
@@ -372,10 +359,10 @@ function PaidSubscribersPanel() {
   });
 
   const title = mode === "since_subscribe"
-    ? "Paid subscribers — since they subscribed"
+    ? "Session hours — all time"
     : mode === "custom"
-      ? "Paid subscribers — custom dates"
-      : `Paid subscribers — ${month}`;
+      ? "Session hours — custom dates"
+      : `Session hours — ${month}`;
 
   return (
     <section className="rounded-2xl border border-emerald-200/80 bg-emerald-50/40 p-4 dark:border-emerald-500/25 dark:bg-emerald-500/10">
@@ -395,9 +382,9 @@ function PaidSubscribersPanel() {
         </button>
       </div>
       <p className="text-[11px] text-muted-foreground mt-1 mb-3">
-        Months start on the paid subscribe date (not the trial signup). Each paid month is 30 days.
-        Basic = 5h × 30 = 150h. Professional = 12h × 30 = 360h. Trial sessions before subscribe are excluded.
-        Soniox cost is STT + translation together ($0.0025 + $0.001 = $0.21/h) for used and for unused.
+        Hours are the real time of every session in these dates, on trial or any paid plan.
+        Nothing is cut off at a subscribe date. Dates use America/New_York.
+        The user count is everyone who actually consumed time in that window.
       </p>
 
       <div className="flex flex-wrap items-center gap-2 mb-4">
@@ -449,184 +436,116 @@ function PaidSubscribersPanel() {
       {isLoading ? (
         <PanelSkeleton rows={3} />
       ) : !data ? (
-        <p className="text-sm text-muted-foreground">Could not load paid subscriber totals.</p>
+        <p className="text-sm text-muted-foreground">Could not load session hours.</p>
       ) : (
         <>
           <div className="rounded-xl border border-emerald-300/70 bg-card/80 px-4 py-3 mb-3 dark:border-emerald-500/30">
             <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-800 dark:text-emerald-200">
-              All paid users together
+              Everyone who took a session
             </p>
             <p className="text-sm text-foreground mt-1 leading-snug">
-              <span className="font-semibold tabular-nums">{data.totals.paidUsers}</span> subscribers
+              <span className="font-semibold tabular-nums">{data.totals.paidUsers}</span> users
               {" · "}
-              <span className="font-semibold tabular-nums">{data.totals.monthsPaid}</span> paid months
-              {" · "}
-              {data.totals.hoursEntitled} h entitled ({fmtUsd(data.totals.entitledCostUsd)})
+              <span className="font-semibold tabular-nums">{data.totals.sessions ?? 0}</span> sessions
               {" · "}
               {data.totals.hoursUsed} h used ({fmtUsd(data.totals.usedCostUsd)})
-              {" · "}
-              {data.totals.hoursUnused} h unused ({fmtUsd(data.totals.unusedCostUsd)})
             </p>
             <p className="text-[11px] text-muted-foreground mt-1">
-              Basic {data.basicHoursPerMonth}h / month · Professional {data.professionalHoursPerMonth}h / month
-              {" · "}each month is {data.billingDaysPerMonth} days
-              {" · "}Soniox ${(data.costPerHourCombined ?? 0.21).toFixed(2)}/h (STT + translation)
+              {data.label}
               {data.mode !== "since_subscribe"
-                ? ` · window ${data.calendarDays} days (${data.calendarWeekdays} weekdays, ${data.calendarWeekendDays} weekend)`
-                : " · every calendar month since each user paid"}
-              {data.totals.hoursOverage > 0 ? ` · overage ${data.totals.hoursOverage} h` : ""}
+                ? ` · ${data.calendarDays} days`
+                : " · every session on record"}
+              {" · "}Soniox estimate ${(data.costPerHourCombined ?? 0.21).toFixed(2)}/h
             </p>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <StatCard
               icon={<Users className="w-4.5 h-4.5" />}
-              label="Paid subscribers"
+              label="Users with sessions"
               value={data.totals.paidUsers}
               sub={data.label}
               color="bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-200"
             />
             <StatCard
-              icon={<Clock className="w-4.5 h-4.5" />}
-              label="Hours entitled"
-              value={`${data.totals.hoursEntitled} h`}
-              sub={fmtUsd(data.totals.entitledCostUsd)}
+              icon={<Activity className="w-4.5 h-4.5" />}
+              label="Sessions"
+              value={data.totals.sessions ?? 0}
+              sub="with real time"
               color="bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-slate-200"
             />
             <StatCard
               icon={<Clock className="w-4.5 h-4.5" />}
               label="Hours used"
               value={`${data.totals.hoursUsed} h`}
-              sub={fmtUsd(data.totals.usedCostUsd)}
+              sub="every plan, including trial"
               color="bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-200"
             />
             <StatCard
               icon={<DollarSign className="w-4.5 h-4.5" />}
-              label="Used Soniox $"
+              label="Soniox estimate"
               value={fmtUsd(data.totals.usedCostUsd)}
               sub={`${data.totals.hoursUsed} h × $${(data.costPerHourCombined ?? 0.21).toFixed(2)}`}
               color="bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-200"
-            />
-            <StatCard
-              icon={<Clock className="w-4.5 h-4.5" />}
-              label="Hours unused"
-              value={`${data.totals.hoursUnused} h`}
-              sub={fmtUsd(data.totals.unusedCostUsd)}
-              color="bg-teal-50 text-teal-700 dark:bg-teal-500/15 dark:text-teal-200"
-            />
-            <StatCard
-              icon={<DollarSign className="w-4.5 h-4.5" />}
-              label="Unused Soniox $"
-              value={fmtUsd(data.totals.unusedCostUsd)}
-              sub={`${data.totals.hoursUnused} h × $${(data.costPerHourCombined ?? 0.21).toFixed(2)}`}
-              color="bg-orange-50 text-orange-700 dark:bg-orange-500/15 dark:text-orange-200"
             />
           </div>
 
           <Card className="border-border mt-4 overflow-hidden">
             {data.users.length === 0 ? (
               <div className="flex items-center justify-center py-10 text-muted-foreground text-sm">
-                No paid subscribers yet
+                No sessions in this range
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-sm min-w-[1100px]">
+                <table className="w-full text-sm min-w-[720px]">
                   <thead className="bg-gray-50 dark:bg-muted text-[10px] uppercase tracking-wider text-muted-foreground border-b border-border">
                     <tr>
                       <th className="px-4 py-2 font-semibold text-left">#</th>
-                      <th className="px-4 py-2 font-semibold text-left">Subscriber / month</th>
+                      <th className="px-4 py-2 font-semibold text-left">User</th>
                       <th className="px-4 py-2 font-semibold text-left">Plan</th>
-                      <th className="px-4 py-2 font-semibold text-right">Daily</th>
-                      <th className="px-4 py-2 font-semibold text-right">Months</th>
-                      <th className="px-4 py-2 font-semibold text-right">Entitled</th>
-                      <th className="px-4 py-2 font-semibold text-right">Used</th>
-                      <th className="px-4 py-2 font-semibold text-right">Used $</th>
-                      <th className="px-4 py-2 font-semibold text-right">Unused</th>
-                      <th className="px-4 py-2 font-semibold text-right">Unused $</th>
+                      <th className="px-4 py-2 font-semibold text-right">Sessions</th>
+                      <th className="px-4 py-2 font-semibold text-right">Hours</th>
+                      <th className="px-4 py-2 font-semibold text-right">Soniox est.</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
                     {data.users.map((u, i) => (
-                      <Fragment key={`${u.username}-${u.email ?? i}`}>
-                        <tr className="bg-card hover:bg-muted/30">
-                          <td className="px-4 py-2.5 text-muted-foreground text-xs font-mono">{i + 1}</td>
-                          <td className="px-4 py-2.5">
-                            <div className="font-medium text-sm">{u.username}</div>
-                            {u.email && (
-                              <div className="text-[11px] text-muted-foreground truncate max-w-[220px]">{u.email}</div>
-                            )}
-                            <div className="text-[11px] text-muted-foreground">
-                              Paid from {format(parseISO(u.subscribedAt), "MMM d, yyyy")}
-                              {u.paidStartEstimated ? " (estimated)" : ""}
-                              {" · "}every month since
-                            </div>
-                          </td>
-                          <td className="px-4 py-2.5">
-                            <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-200">
-                              {paidPlanLabel(u.planType)}
-                            </span>
-                          </td>
-                          <td className="px-4 py-2.5 text-right text-xs text-muted-foreground tabular-nums">
-                            {fmtDailyCapHours(u.dailyCapHours)}
-                          </td>
-                          <td className="px-4 py-2.5 text-right text-xs tabular-nums">{u.monthsPaid}</td>
-                          <td className="px-4 py-2.5 text-right text-xs font-semibold tabular-nums">
-                            {fmtHoursCell(u.hoursEntitled)}
-                          </td>
-                          <td className="px-4 py-2.5 text-right font-semibold text-sm text-primary tabular-nums">
-                            {u.hoursUsed} h
-                          </td>
-                          <td className="px-4 py-2.5 text-right font-semibold text-sm tabular-nums">
-                            {fmtUsd(u.usedCostUsd)}
-                          </td>
-                          <td className="px-4 py-2.5 text-right text-xs tabular-nums">
-                            {fmtHoursCell(u.hoursUnused)}
-                          </td>
-                          <td className="px-4 py-2.5 text-right text-xs tabular-nums">
-                            {fmtUsd(u.unusedCostUsd)}
-                          </td>
-                        </tr>
-                        {u.months.map((m) => (
-                          <tr key={`${u.username}-${m.month}`} className="bg-muted/20">
-                            <td className="px-4 py-1.5" />
-                            <td className="px-4 py-1.5 text-[12px] text-muted-foreground pl-8">
-                              {fmtMonthLabel(m.month)}
-                              <span className="ml-2 text-[10px]">
-                                {m.billingDays} days × {m.dailyHours}h
-                              </span>
-                            </td>
-                            <td className="px-4 py-1.5" />
-                            <td className="px-4 py-1.5" />
-                            <td className="px-4 py-1.5 text-right text-[11px] text-muted-foreground">1</td>
-                            <td className="px-4 py-1.5 text-right text-[12px] tabular-nums">{m.hoursEntitled} h</td>
-                            <td className="px-4 py-1.5 text-right text-[12px] tabular-nums">{m.hoursUsed} h</td>
-                            <td className="px-4 py-1.5 text-right text-[12px] tabular-nums">{fmtUsd(m.usedCostUsd)}</td>
-                            <td className="px-4 py-1.5 text-right text-[12px] tabular-nums">{m.hoursUnused} h</td>
-                            <td className="px-4 py-1.5 text-right text-[12px] tabular-nums">{fmtUsd(m.unusedCostUsd)}</td>
-                          </tr>
-                        ))}
-                      </Fragment>
+                      <tr key={`${u.username}-${u.email ?? i}`} className="bg-card hover:bg-muted/30">
+                        <td className="px-4 py-2.5 text-muted-foreground text-xs font-mono">{i + 1}</td>
+                        <td className="px-4 py-2.5">
+                          <div className="font-medium text-sm">{u.username}</div>
+                          {u.email && (
+                            <div className="text-[11px] text-muted-foreground truncate max-w-[220px]">{u.email}</div>
+                          )}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <span className="text-[10px] px-2 py-0.5 rounded-full font-semibold bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-200">
+                            {paidPlanLabel(u.planType)}
+                          </span>
+                        </td>
+                        <td className="px-4 py-2.5 text-right text-xs tabular-nums">{u.sessions ?? 0}</td>
+                        <td className="px-4 py-2.5 text-right font-semibold text-sm text-primary tabular-nums">
+                          {u.hoursUsed} h
+                        </td>
+                        <td className="px-4 py-2.5 text-right font-semibold text-sm tabular-nums">
+                          {fmtUsd(u.usedCostUsd)}
+                        </td>
+                      </tr>
                     ))}
                   </tbody>
                   <tfoot className="bg-emerald-50/80 dark:bg-emerald-500/10 border-t border-emerald-200 dark:border-emerald-500/25">
                     <tr>
-                      <td className="px-4 py-2.5 text-xs font-semibold" colSpan={5}>
+                      <td className="px-4 py-2.5 text-xs font-semibold" colSpan={3}>
                         All users together
                       </td>
                       <td className="px-4 py-2.5 text-right text-xs font-semibold tabular-nums">
-                        {data.totals.hoursEntitled} h
+                        {data.totals.sessions ?? 0}
                       </td>
                       <td className="px-4 py-2.5 text-right text-sm font-bold tabular-nums">
                         {data.totals.hoursUsed} h
                       </td>
                       <td className="px-4 py-2.5 text-right text-sm font-bold tabular-nums">
                         {fmtUsd(data.totals.usedCostUsd)}
-                      </td>
-                      <td className="px-4 py-2.5 text-right text-xs font-semibold tabular-nums">
-                        {data.totals.hoursUnused} h
-                      </td>
-                      <td className="px-4 py-2.5 text-right text-sm font-bold tabular-nums">
-                        {fmtUsd(data.totals.unusedCostUsd)}
                       </td>
                     </tr>
                   </tfoot>
@@ -750,6 +669,13 @@ export default function AdminAnalytics() {
                   color="bg-violet-50 text-violet-700 dark:bg-violet-500/15 dark:text-violet-200"
                 />
               )}
+              <StatCard
+                icon={<Clock className="w-4.5 h-4.5" />}
+                label="Hours used"
+                value={`${(ext.costBreakdown.hoursUsed ?? 0).toFixed(1)} h`}
+                sub={`${ext.costBreakdown.uniqueUsers} users · every plan`}
+                color="bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-200"
+              />
               <StatCard
                 icon={<DollarSign className="w-4.5 h-4.5" />}
                 label="Total API COGS"

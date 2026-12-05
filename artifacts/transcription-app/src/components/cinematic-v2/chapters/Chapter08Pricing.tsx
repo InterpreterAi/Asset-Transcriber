@@ -25,7 +25,7 @@ export function Chapter08Pricing() {
         />
         <p className="text-center text-sm text-slate-500 mt-2">{CINEMATIC_CONTENT.pricing.landingSub}</p>
 
-        <div className="mt-12 grid grid-cols-1 md:grid-cols-2 gap-6 max-w-3xl mx-auto">
+        <div className="mt-12 grid grid-cols-1 md:grid-cols-3 gap-4 max-w-5xl mx-auto">
           {PRICING_PLANS.map((plan, i) => (
             <motion.div
               key={plan.key}
@@ -87,6 +87,7 @@ export function Chapter08Pricing() {
             <thead>
               <tr className="border-b border-white/10 text-slate-400">
                 <th className="py-3 pl-5 font-semibold">Capability</th>
+                <th className="py-3 px-3 font-semibold">Starter</th>
                 <th className="py-3 px-3 font-semibold">Basic</th>
                 <th className="py-3 pr-5 font-semibold text-cyan-400">Professional</th>
               </tr>
@@ -95,6 +96,7 @@ export function Chapter08Pricing() {
               {PRICING_COMPARISON_ROWS.map((row) => (
                 <tr key={row.label} className="border-b border-white/5">
                   <td className="py-2.5 pl-5 text-slate-500">{row.label}</td>
+                  <td className="py-2.5 px-3 text-slate-300">{row.starter}</td>
                   <td className="py-2.5 px-3 text-slate-300">{row.basic}</td>
                   <td className="py-2.5 pr-5 text-white font-medium">{row.professional}</td>
                 </tr>

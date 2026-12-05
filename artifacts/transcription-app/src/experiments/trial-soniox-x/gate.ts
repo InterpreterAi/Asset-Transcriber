@@ -8,6 +8,7 @@ export const TRIAL_SONIOX_X_PLAN_TYPE = "trial-soniox-x";
 export const TRIAL_SONIOX_X_PLAN_TYPES = [
   "trial-soniox-x",
   "trial-hetzner",
+  "starter-soniox-x",
   "basic-soniox-x",
   "professional-soniox-x",
 ] as const;

@@ -851,7 +851,7 @@ export default function TrialSonioxXWorkspace() {
     if (recording) return;
     if (meUser) return;
     if (!meTimedOut && (!userFetched || userLoading)) return;
-    setLocation(loginUrlForReturnTo());
+    setLocation(loginUrlForReturnTo(), { replace: true });
   }, [userFetched, userLoading, meUser, userError, meTimedOut, recording, setLocation]);
 
   useEffect(() => {
@@ -1186,7 +1186,7 @@ export default function TrialSonioxXWorkspace() {
     } finally {
       queryClient.setQueryData(getGetMeQueryKey(), null);
       await queryClient.invalidateQueries({ queryKey: getGetMeQueryKey(), refetchType: "none" });
-      setLocation("/login");
+      setLocation("/login", { replace: true });
     }
   };
 

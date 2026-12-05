@@ -25,7 +25,7 @@ export default function Pricing() {
             transition={{ delay: 0.05 }}
             className="text-3xl md:text-5xl font-display font-bold text-white mb-4"
           >
-            Calm, transparent plans
+            Simple monthly plans
           </motion.h2>
           <motion.p
             initial={{ opacity: 0, y: 16 }}
@@ -34,11 +34,11 @@ export default function Pricing() {
             transition={{ delay: 0.1 }}
             className="text-muted-foreground text-lg max-w-2xl mx-auto"
           >
-            Built for professional interpreters across OPI and VRI-style workflows with enterprise-minded security practices.
+            Same live interpreting workspace on every plan. The only difference is how many hours you get each day.
           </motion.p>
         </div>
 
-        <div className="grid md:grid-cols-2 gap-6 max-w-3xl mx-auto">
+        <div className="grid md:grid-cols-3 gap-4 max-w-5xl mx-auto">
           {PRICING_PLANS.map((plan, i) => (
             <motion.div
               key={plan.key}
@@ -65,7 +65,9 @@ export default function Pricing() {
                   <span className="text-5xl font-display font-bold text-white">{plan.priceLabel}</span>
                   <span className="text-muted-foreground text-base mb-1.5">/mo</span>
                 </div>
-                <p className="text-sm text-muted-foreground">{plan.tagline}</p>
+                <p className="text-sm text-white">{plan.dailyHoursLabel}</p>
+                <p className="text-xs text-white/50 mt-0.5">{plan.monthlyHoursLabel}</p>
+                <p className="text-sm text-muted-foreground mt-2">{plan.tagline}</p>
               </div>
 
               <ul className="flex flex-col gap-3 flex-1 mb-8">

@@ -3,7 +3,7 @@ export type PaddlePublicConfig = {
   environment: "sandbox" | "live";
   clientToken: string;
   customerId: string | null;
-  prices: { basic: string | null; professional: string | null };
+  prices: { starter?: string | null; basic: string | null; professional: string | null };
 };
 
 type PaddleCheckoutItem = { priceId: string; quantity: number };
@@ -117,7 +117,7 @@ export async function initializePaddleJs(config: Pick<PaddleJsPublicConfig, "env
 
 export async function openPaddleCheckout(opts: {
   config: PaddlePublicConfig;
-  planType: "basic" | "professional";
+  planType: "starter" | "basic" | "professional";
   userId: number;
   email?: string | null;
   onCompleted: (transactionId: string) => void;
@@ -140,9 +140,14 @@ export async function openPaddleCheckout(opts: {
     error?: string;
     code?: string;
     ignored?: boolean;
+    changed?: boolean;
   };
   if (createdJson.ignored) {
     throw new Error("Admin accounts do not use card checkout");
+  }
+  if (created.ok && createdJson.changed) {
+    opts.onCompleted("");
+    return;
   }
   if (created.ok && createdJson.transactionId) {
     transactionId = createdJson.transactionId;

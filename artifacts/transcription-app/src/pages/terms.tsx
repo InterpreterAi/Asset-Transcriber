@@ -43,7 +43,10 @@ export default function Terms() {
           </p>
           <ul>
             <li>
-          <strong>Basic</strong> — $59 per month — up to 5 hours of interpreting time per day
+          <strong>Starter</strong> — $35 per month — 3 hours per day, 90 hours per month
+            </li>
+            <li>
+          <strong>Basic</strong> — $59 per month — 5 hours per day, 150 hours per month
             </li>
             <li>
           <strong>Professional</strong> — $99 per month — unlimited interpreting hours as offered in the product; a daily

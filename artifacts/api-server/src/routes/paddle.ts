@@ -7,6 +7,7 @@ import {
   applyVerifiedPaddleTransaction,
   createPaddleCheckoutTransaction,
   fetchPaddleTransaction,
+  replaceActivePaddlePlan,
   resolvePaddleBillingUrl,
   paddleApiBase,
   paddleApiCredentialKind,
@@ -16,6 +17,7 @@ import {
   paddlePublicConfig,
 } from "../lib/paddle.js";
 import type { BillingPlanType } from "../lib/paypal.js";
+import { billingProductKeyFromPlanType } from "../lib/paypal.js";
 
 const router: IRouter = Router();
 
@@ -27,7 +29,7 @@ function requireAuth(req: any, res: any, next: any) {
 }
 
 function isBillingPlanType(v: unknown): v is BillingPlanType {
-  return v === "basic" || v === "professional" || v === "platinum";
+  return v === "starter" || v === "basic" || v === "professional" || v === "platinum";
 }
 
 function appOrigin(req: any): string {
@@ -57,7 +59,7 @@ router.post("/create-paddle-checkout", requireAuth, async (req: any, res) => {
     const userId = Number(req.session.userId);
     const { planType } = req.body as { planType?: string };
     if (!isBillingPlanType(planType) || planType === "platinum") {
-      res.status(400).json({ error: "planType must be basic or professional" });
+      res.status(400).json({ error: "planType must be starter, basic, or professional" });
       return;
     }
     if (!paddleCheckoutEnabled()) {
@@ -71,6 +73,30 @@ router.post("/create-paddle-checkout", requireAuth, async (req: any, res) => {
     }
     if (user.isAdmin) {
       res.json({ ok: true, ignored: true, planType: user.planType });
+      return;
+    }
+    const currentKey = billingProductKeyFromPlanType(user.planType);
+    const paddleStatus = (user.subscriptionStatus ?? "").trim().toLowerCase();
+    const paddleLive =
+      Boolean(user.paddleSubscriptionId) &&
+      paddleStatus !== "canceled" &&
+      paddleStatus !== "cancelled" &&
+      paddleStatus !== "expired";
+    if (paddleLive && currentKey === planType) {
+      res.status(409).json({
+        error: "You're already on this plan. Pick a different one to switch.",
+        code: "already_on_plan",
+      });
+      return;
+    }
+    if (paddleLive && user.paddleSubscriptionId) {
+      await replaceActivePaddlePlan({
+        userId,
+        subscriptionId: user.paddleSubscriptionId,
+        customerId: user.paddleCustomerId ?? null,
+        planType,
+      });
+      res.json({ changed: true, provider: "paddle", planType });
       return;
     }
     const successUrl = `${appOrigin(req)}/checkout?paddle_txn=_ptxn_`;

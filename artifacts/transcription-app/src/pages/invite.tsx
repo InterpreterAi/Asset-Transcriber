@@ -31,7 +31,7 @@ export default function InvitePage() {
     if (ref && /^\d+$/.test(ref)) redirectParams.set("ref", ref);
     if (u) redirectParams.set("u", u);
     const next = redirectParams.toString() ? `/signup?${redirectParams.toString()}` : "/signup";
-    const timer = setTimeout(() => setLocation(next), 800);
+    const timer = setTimeout(() => setLocation(next, { replace: true }), 800);
     return () => clearTimeout(timer);
   }, [search, setLocation]);
 

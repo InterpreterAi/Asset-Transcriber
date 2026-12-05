@@ -71,6 +71,7 @@ export function planUsesTrialSonioxX(planType: string | null | undefined): boole
   return (
     p === "trial-soniox-x" ||
     p === "trial-hetzner" ||
+    p === "starter-soniox-x" ||
     p === "basic-soniox-x" ||
     p === "professional-soniox-x"
   );
@@ -196,6 +197,7 @@ function isPaidTranslationPlan(eff: string): boolean {
     e === "basic-openai" ||
     e === "basic-libre" ||
     e === "basic-hetzner" ||
+    e === "starter-soniox-x" ||
     e === "basic-soniox-x" ||
     e === "morsy-basic" ||
     e === "professional" ||

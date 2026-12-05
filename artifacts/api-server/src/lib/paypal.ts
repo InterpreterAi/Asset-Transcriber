@@ -1,6 +1,6 @@
 import { logger } from "./logger.js";
 
-export type BillingPlanType = "basic" | "professional" | "platinum";
+export type BillingPlanType = "starter" | "basic" | "professional" | "platinum";
 
 export class PayPalApiError extends Error {
   statusCode: number;
@@ -41,12 +41,20 @@ export const PUBLIC_PROFESSIONAL_DAILY_LIMIT_MINUTES = 720;
 
 export const PUBLIC_BASIC_DAILY_LIMIT_MINUTES = 300;
 
+/** Public Starter ($35 → `starter-soniox-x`): 3 hours/day, 90 hours over 30 days. */
+export const PUBLIC_STARTER_DAILY_LIMIT_MINUTES = 180;
+
 export function paypalPlanConfig(planType: BillingPlanType): PlanConfig {
+  const starterPlanId = envTrim("PAYPAL_PLAN_ID_STARTER");
   const basicPlanId = envTrim("PAYPAL_PLAN_ID_BASIC");
   const professionalPlanId = envTrim("PAYPAL_PLAN_ID_PROFESSIONAL");
   const platinumPlanId =
     envTrim("PAYPAL_PLAN_ID_PLATINUM") ?? envTrim("PAYPAL_PLAN_ID_UNLIMITED");
   const table: Record<BillingPlanType, PlanConfig> = {
+    starter: {
+      paypalPlanId: starterPlanId ?? "",
+      dailyLimitMinutes: PUBLIC_STARTER_DAILY_LIMIT_MINUTES,
+    },
     basic: {
       paypalPlanId: basicPlanId ?? "",
       dailyLimitMinutes: PUBLIC_BASIC_DAILY_LIMIT_MINUTES,
@@ -89,6 +97,7 @@ export function inferPlanTypeFromPayPalPlanId(planId: string): BillingPlanType |
   if (!normalized) return null;
   const lower = normalized.toLowerCase();
   const rows: Array<[string | undefined, BillingPlanType]> = [
+    [envTrim("PAYPAL_PLAN_ID_STARTER"), "starter"],
     [envTrim("PAYPAL_PLAN_ID_BASIC"), "basic"],
     [envTrim("PAYPAL_PLAN_ID_PROFESSIONAL"), "professional"],
     [envTrim("PAYPAL_PLAN_ID_PLATINUM"), "platinum"],
@@ -103,6 +112,7 @@ export function inferPlanTypeFromPayPalPlanId(planId: string): BillingPlanType |
 
 /** Display name for PayPal billing tier keys (Basic / Professional / Platinum). */
 export function billingPlanTierDisplayName(plan: BillingPlanType): string {
+  if (plan === "starter") return "Starter";
   if (plan === "basic") return "Basic";
   if (plan === "professional") return "Professional";
   return "Platinum";
@@ -281,6 +291,7 @@ export function dbPlanTypeFromPayPalBilling(
     cur === "trial-openai" ||
     cur === "basic-hetzner" ||
     cur === "professional-libre";
+  if (plan === "starter") return "starter-soniox-x";
   if (plan === "basic") return onChuckV2 ? "basic-hetzner" : "basic-soniox-x";
   if (plan === "professional") return onChuckV2 ? "professional-libre" : "professional-soniox-x";
   return "platinum-openai";
@@ -290,6 +301,7 @@ export function dbPlanTypeFromPayPalBilling(
 export function billingProductKeyFromPlanType(planType: string): BillingPlanType | null {
   const p = planType.trim().toLowerCase();
   if (p === "trial" || p === "trial-openai" || p === "trial-libre" || p === "trial-hetzner" || p === "trial-soniox-x") return null;
+  if (p === "starter" || p === "starter-soniox-x") return "starter";
   if (
     p === "basic" ||
     p === "basic-openai" ||
@@ -496,6 +508,58 @@ export async function createPayPalSubscription(input: {
     });
     throw new PayPalApiError("PayPal did not return an approval URL", 502, json);
   }
+  return approve;
+}
+
+/**
+ * Change the plan on an existing PayPal subscription.
+ * Returns the buyer approval URL when PayPal requires it. The subscription id stays the same,
+ * so the account never holds two PayPal plans.
+ */
+export async function revisePayPalSubscription(input: {
+  subscriptionId: string;
+  planId: string;
+  userId: number;
+  planType: BillingPlanType;
+}): Promise<string> {
+  const token = await getPayPalAccessToken();
+  const res = await fetch(
+    `${paypalBaseUrl()}/v1/billing/subscriptions/${encodeURIComponent(input.subscriptionId)}/revise`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        Prefer: "return=representation",
+      },
+      body: JSON.stringify({
+        plan_id: input.planId,
+        application_context: {
+          brand_name: "InterpreterAI",
+          user_action: "SUBSCRIBE_NOW",
+          shipping_preference: "NO_SHIPPING",
+        },
+      }),
+    },
+  );
+  const json = (await res.json().catch(() => ({}))) as {
+    links?: Array<{ rel?: string; href?: string }>;
+    message?: string;
+    details?: Array<{ description?: string }>;
+    name?: string;
+  };
+  if (!res.ok) {
+    const detail = json.details?.[0]?.description ?? json.message ?? json.name ?? "PayPal plan change failed";
+    throw new PayPalApiError(detail, res.status || 500, json);
+  }
+  const approve = json.links?.find((l) => l.rel === "approve")?.href;
+  if (!approve) {
+    throw new PayPalApiError("PayPal did not return an approval URL for the plan change", 502, json);
+  }
+  logger.info(
+    { userId: input.userId, planType: input.planType, subscriptionId: input.subscriptionId },
+    "PayPal subscription revise started",
+  );
   return approve;
 }
 

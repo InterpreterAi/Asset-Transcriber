@@ -48,7 +48,7 @@ import {
 import { getWorkspacePlanTestOptions } from "@/lib/workspace-plan-test-options";
 import { fetchPaddleConfig, openPaddleCheckout, type PaddlePublicConfig } from "@/lib/paddle-checkout";
 import { UpgradePlanModal } from "@/components/UpgradePlanModal";
-import { PRICING_PLANS } from "@/lib/pricing-copy";
+import { PRICING_PLANS, type PricingPlanKey } from "@/lib/pricing-copy";
 import { workspaceLanguageOptions } from "@/lib/workspace-languages";
 
 const LANG_OPTIONS = workspaceLanguageOptions();
@@ -581,7 +581,7 @@ export default function WorkspaceDefault() {
   const [showUpgrade, setShowUpgrade] = useState(false);
   const [upgradeLoading, setUpgradeLoading] = useState<string | null>(null);
   const [upgradeError, setUpgradeError] = useState<string | null>(null);
-  const [selectedPlan, setSelectedPlan] = useState<"basic" | "professional" | null>(null);
+  const [selectedPlan, setSelectedPlan] = useState<PricingPlanKey | null>(null);
   const [testPlanLoading, setTestPlanLoading] = useState<string | null>(null);
   const [paddleConfig, setPaddleConfig] = useState<PaddlePublicConfig | null>(null);
 
@@ -612,9 +612,10 @@ export default function WorkspaceDefault() {
     setShowUpgrade(true);
     setUpgradeError(null);
     const tier = workspacePlanTierKey(user?.planType);
-    if (tier === "basic") setSelectedPlan("professional");
+    if (tier === "starter") setSelectedPlan("basic");
+    else if (tier === "basic") setSelectedPlan("professional");
     else if (tier === "professional") setSelectedPlan("basic");
-    else setSelectedPlan("professional");
+    else setSelectedPlan("starter");
     void fetchPaddleConfig()
       .then(setPaddleConfig)
       .catch(() => setPaddleConfig({ enabled: false, environment: "sandbox", clientToken: "", customerId: null, prices: { basic: null, professional: null } }));
@@ -626,7 +627,7 @@ export default function WorkspaceDefault() {
       .catch(() => {});
   };
 
-  const handlePaddleCheckout = async (planType: "basic" | "professional") => {
+  const handlePaddleCheckout = async (planType: PricingPlanKey) => {
     setUpgradeLoading(planType);
     setUpgradeError(null);
     try {
@@ -642,6 +643,11 @@ export default function WorkspaceDefault() {
         email: user?.email,
         onError: (message) => setUpgradeError(message),
         onCompleted: (transactionId) => {
+          if (!transactionId) {
+            void queryClient.invalidateQueries({ queryKey: getGetMeQueryKey() });
+            setShowUpgrade(false);
+            return;
+          }
           setPaddlePaymentProcessing(true);
           void fetch("/api/payments/sync-paddle-checkout", {
             method: "POST",
@@ -664,7 +670,7 @@ export default function WorkspaceDefault() {
     }
   };
 
-  const handlePayPalCheckout = async (planType: "basic" | "professional") => {
+  const handlePayPalCheckout = async (planType: PricingPlanKey) => {
     setUpgradeLoading(`paypal-${planType}`);
     setUpgradeError(null);
     try {
@@ -675,7 +681,12 @@ export default function WorkspaceDefault() {
         body: JSON.stringify({ userId: user?.id, planType }),
       });
       const data = await res.json() as { approvalUrl?: string; error?: string };
-      if (!res.ok || !data.approvalUrl) throw new Error(data.error ?? "Checkout failed");
+      if (!res.ok || !data.approvalUrl) {
+        throw new Error(
+          data.error ??
+            "PayPal checkout is not available on this local server. Card and PayPal keys are not configured here.",
+        );
+      }
       window.location.href = data.approvalUrl;
     } catch (err: unknown) {
       setUpgradeError(err instanceof Error ? err.message : "Something went wrong");
@@ -717,9 +728,11 @@ export default function WorkspaceDefault() {
       const data = await res.json() as { url?: string; error?: string; code?: string };
       if (!res.ok || !data.url) {
         if (data.code === "no_billing_profile") {
-          throw new Error(
-            "No billing portal yet. Use Pay by card (Paddle) to set up card billing, then you can manage payment method and invoices.",
+          setShowUpgrade(true);
+          setUpgradeError(
+            "This account has no payment method on file yet. Choose Starter, Basic, or Professional below. You can switch later, and only one plan stays active.",
           );
+          return;
         }
         throw new Error(data.error ?? "Portal unavailable");
       }
@@ -732,7 +745,7 @@ export default function WorkspaceDefault() {
   };
 
   /** PayPal → Paddle card for selected (or current) plan. */
-  const handleSwitchToCard = async (planType: "basic" | "professional") => {
+  const handleSwitchToCard = async (planType: PricingPlanKey) => {
     setUpgradeLoading(`switch-card-${planType}`);
     setUpgradeError(null);
     try {
@@ -916,14 +929,14 @@ export default function WorkspaceDefault() {
     if (transcription.isRecording) return;
     if (!meUser) {
       if (userError instanceof ApiError && userError.status === 401) {
-        setLocation(loginUrlForReturnTo());
+        setLocation(loginUrlForReturnTo(), { replace: true });
         return;
       }
     }
     if (!userError) return;
     if (userError instanceof ApiError) {
       if (userError.status === 401) {
-        setLocation(loginUrlForReturnTo());
+        setLocation(loginUrlForReturnTo(), { replace: true });
       }
       return;
     }
@@ -935,7 +948,7 @@ export default function WorkspaceDefault() {
       if (!(meTimedOut && !meUser)) return;
     }
     if (userError && !(userError instanceof ApiError)) return;
-    setLocation(loginUrlForReturnTo());
+    setLocation(loginUrlForReturnTo(), { replace: true });
   }, [userFetched, userLoading, meUser, userError, meTimedOut, transcription.isRecording, setLocation]);
 
   useEffect(() => {
@@ -1027,7 +1040,7 @@ export default function WorkspaceDefault() {
     } finally {
       queryClient.setQueryData(getGetMeQueryKey(), null);
       await queryClient.invalidateQueries({ queryKey: getGetMeQueryKey(), refetchType: "none" });
-      setLocation("/login");
+      setLocation("/login", { replace: true });
     }
   };
 
@@ -1110,20 +1123,17 @@ export default function WorkspaceDefault() {
   const currentTier = workspacePlanTierKey(user.planType);
   /** Customer catalog is Basic + Professional only — Platinum stays admin-only. */
   const canChangePlan =
-    currentTier === "trial" || currentTier === "basic" || currentTier === "professional";
+    currentTier === "trial" || currentTier === "starter" || currentTier === "basic" || currentTier === "professional" || currentTier === "platinum";
   const upgradePlanOptions = PRICING_PLANS.filter((plan) => {
-    if (currentTier === "trial") return true;
-    if (currentTier === "basic") return plan.key === "professional";
-    if (currentTier === "professional") return plan.key === "basic";
-    return false;
+    if (currentTier === "trial" || currentTier === "platinum") return true;
+    return plan.key !== currentTier;
   });
-  const isDowngradeFlow = currentTier === "professional";
-  const planModalTitle = isDowngradeFlow ? "Change Your Plan" : "Upgrade Your Plan";
-  const planModalSubtitle = isDowngradeFlow
-    ? "Manage billing, switch payment method, or move to Basic"
-    : currentTier === "basic"
-      ? "Upgrade to Professional for unlimited interpreting hours"
-      : "Choose a plan that fits your workflow";
+  const isPaidChange = currentTier === "starter" || currentTier === "basic" || currentTier === "professional";
+  const isDowngradeFlow = false;
+  const planModalTitle = isPaidChange ? "Change your plan" : "Upgrade your plan";
+  const planModalSubtitle = isPaidChange
+    ? "Move between Starter, Basic, and Professional anytime. The plan you pick replaces the one you have, so only one subscription stays active."
+    : "Choose a plan that fits your workflow";
   const paddleCheckoutOn = Boolean(paddleConfig?.enabled);
   const billingProvider = profileBilling?.user.billingProvider ?? null;
   const canSwitchToCard = Boolean(profileBilling?.capabilities?.canSwitchToCard);
@@ -1194,7 +1204,7 @@ export default function WorkspaceDefault() {
           error={upgradeError}
           planKeys={upgradePlanOptions.map((plan) => plan.key)}
           selectedPlan={selectedPlan}
-          paddleEnabled={paddleCheckoutOn}
+          paddleEnabled={paddleCheckoutOn || import.meta.env.DEV}
           upgradeLoading={upgradeLoading}
           isDowngradeFlow={isDowngradeFlow}
           billingProvider={billingProvider}
@@ -1410,7 +1420,7 @@ export default function WorkspaceDefault() {
                     className="w-full h-8 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary/90 transition-colors flex items-center justify-center gap-1.5"
                   >
                     <Zap className="w-3.5 h-3.5" />
-                    {currentTier === "professional" ? "Change Plan" : "Upgrade Plan"}
+                    Change Plan
                   </button>
                 )}
                 <div className="grid grid-cols-2 gap-1.5">
@@ -1438,7 +1448,7 @@ export default function WorkspaceDefault() {
                     ) : (
                       <ExternalLink className="w-3.5 h-3.5" />
                     )}
-                    {billingProvider === "paddle" ? "Payment method" : "Manage Billing"}
+                    Manage Billing
                   </button>
                 </div>
                 {canSwitchToCard && paddleCheckoutOn && (
@@ -1446,11 +1456,13 @@ export default function WorkspaceDefault() {
                     type="button"
                     onClick={() => {
                       const plan =
-                        currentTier === "basic"
+                        currentTier === "starter"
+                          ? "starter"
+                          : currentTier === "basic"
                           ? "basic"
                           : currentTier === "professional"
                             ? "professional"
-                            : (selectedPlan ?? "professional");
+                            : (selectedPlan ?? "starter");
                       setSelectedPlan(plan);
                       setShowUpgrade(true);
                       setUpgradeError(null);

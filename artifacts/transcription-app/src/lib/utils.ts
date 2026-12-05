@@ -71,6 +71,7 @@ export function workspacePlanDisplayName(planType: string | undefined | null): s
     p === "trial-hetzner" ||
     p === "trial-soniox-x"
   ) return "Trial";
+  if (p === "starter" || p === "starter-soniox-x") return "Starter";
   if (
     p === "basic" ||
     p === "basic-openai" ||
@@ -98,16 +99,18 @@ export function adminPlanDisplayName(planType: string | null | undefined): strin
   if (p === "professional-libre") return "Professional Soniox";
   if (p === "trial-soniox-x" || p === "trial-hetzner") return "Trial Soniox X";
   if (p === "basic-soniox-x") return "Basic Soniox X";
+  if (p === "starter-soniox-x") return "Starter Soniox X";
   if (p === "professional-soniox-x") return "Professional Soniox X";
   const tier = workspacePlanTierKey(p);
   if (tier === "trial") return "Trial";
+  if (tier === "starter") return "Starter";
   if (tier === "basic") return "Basic";
   if (tier === "professional") return "Professional";
   return "Platinum";
 }
 
 /** Badge / styling tier (ignores translation engine). */
-export function workspacePlanTierKey(planType: string | null | undefined): "trial" | "basic" | "professional" | "platinum" {
+export function workspacePlanTierKey(planType: string | null | undefined): "trial" | "starter" | "basic" | "professional" | "platinum" {
   const p = (planType ?? "").toLowerCase();
   if (p === "morsy-urgent") return "trial";
   if (
@@ -117,6 +120,7 @@ export function workspacePlanTierKey(planType: string | null | undefined): "tria
     p === "trial-hetzner" ||
     p === "trial-soniox-x"
   ) return "trial";
+  if (p === "starter" || p === "starter-soniox-x") return "starter";
   if (
     p === "basic" ||
     p === "basic-openai" ||
@@ -150,7 +154,7 @@ export function workspaceUsageShowsSlashUnlimited(planType: string | null | unde
  */
 export function planUsesOpenAiLegacy2CleanTranslation(planType: string | null | undefined): boolean {
   const p = (planType ?? "").trim().toLowerCase();
-  if (!p || p === "trial-hetzner" || p === "trial-soniox-x" || p === "basic-soniox-x" || p === "professional-soniox-x") return false;
+  if (!p || p === "trial-hetzner" || p === "trial-soniox-x" || p === "starter-soniox-x" || p === "basic-soniox-x" || p === "professional-soniox-x") return false;
   if (
     p === "trial-libre" ||
     p === "basic-libre" ||
@@ -200,6 +204,7 @@ export function planUsesSonioxNativeTranslation(planType: string | null | undefi
     p === "professional-libre" ||
     p === "trial-soniox-x" ||
     p === "trial-hetzner" ||
+    p === "starter-soniox-x" ||
     p === "basic-soniox-x" ||
     p === "professional-soniox-x"
   );
@@ -214,6 +219,7 @@ export function adminTranslationStack(planType: string | null | undefined): "son
     p === "professional-libre" ||
     p === "trial-soniox-x" ||
     p === "trial-hetzner" ||
+    p === "starter-soniox-x" ||
     p === "basic-soniox-x" ||
     p === "professional-soniox-x"
   ) return "soniox";
@@ -229,6 +235,7 @@ export function planUsesLibreEngine(planType: string | null | undefined): boolea
     p === "trial-libre" ||
     p === "trial-hetzner" ||
     p === "trial-soniox-x" ||
+    p === "starter-soniox-x" ||
     p === "basic-soniox-x" ||
     p === "professional-soniox-x" ||
     p === "legacy2" ||

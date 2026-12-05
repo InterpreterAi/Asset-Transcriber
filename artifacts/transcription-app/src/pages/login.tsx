@@ -35,7 +35,7 @@ export default function Login() {
   const { data: me, isLoading: meLoading } = useGetMe({ query: { queryKey: getGetMeQueryKey(), retry: false } });
   useEffect(() => {
     if (meLoading) return;
-    if (me) setLocation(postLoginDestination(search));
+    if (me) setLocation(postLoginDestination(search), { replace: true });
   }, [me, meLoading, setLocation, search]);
 
   const oauthError = new URLSearchParams(search).get("error");

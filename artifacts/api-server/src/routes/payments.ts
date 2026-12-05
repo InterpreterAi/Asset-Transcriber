@@ -6,6 +6,7 @@ import {
   billingPlanTierDisplayName,
   billingProductKeyFromPlanType,
   createPayPalSubscription,
+  revisePayPalSubscription,
   dbPlanTypeFromPayPalBilling,
   extractPayPalSubscriptionId,
   extractPayPalCustomId,
@@ -50,7 +51,7 @@ function requireAuth(req: any, res: any, next: any) {
 }
 
 function isBillingPlanType(v: unknown): v is BillingPlanType {
-  return v === "basic" || v === "professional" || v === "platinum";
+  return v === "starter" || v === "basic" || v === "professional" || v === "platinum";
 }
 
 function paypalManageBillingUrl(): string {
@@ -65,6 +66,7 @@ function billingPlanFromCustomIdSegment(raw: string): BillingPlanType | null {
   const s = raw.trim().toLowerCase();
   if (!s) return null;
   if (s === "unlimited") return "platinum";
+  if (s === "starter" || s === "starter-soniox-x") return "starter";
   if (s === "basic" || s === "basic-libre" || s === "basic-hetzner" || s === "basic-openai" || s === "basic-soniox-x" || s === "morsy-basic") {
     return "basic";
   }
@@ -190,13 +192,35 @@ router.post("/create-subscription", requireAuth, async (req: any, res) => {
       return;
     }
 
-    // Avoid double-billing: Paddle subscribers should change plan / payment in Paddle portal.
-    if (user.paddleSubscriptionId && (user.subscriptionStatus ?? "").toLowerCase() === "active") {
+    // One subscription only. Card subscribers change the existing Paddle plan.
+    // PayPal subscribers revise the existing agreement instead of opening a second one.
+    const currentKey = billingProductKeyFromPlanType(user.planType);
+    const subStatus = (user.subscriptionStatus ?? "").trim().toLowerCase();
+    const paddleLive =
+      Boolean(user.paddleSubscriptionId) &&
+      subStatus !== "canceled" &&
+      subStatus !== "cancelled" &&
+      subStatus !== "expired";
+    if (paddleLive) {
       res.status(409).json({
         error:
-          "You already have an active card subscription. Use Manage Billing to update your plan, payment method, or cancel.",
-        code: "use_paddle_portal",
+          currentKey === planType
+            ? "You're already on this plan. Use Manage Billing for your card, invoices, or cancellation."
+            : "You already have a card subscription. Choose the new plan with Pay by card so that subscription is updated. A second plan is not added.",
+        code: currentKey === planType ? "already_on_plan" : "use_paddle_portal",
         provider: "paddle",
+      });
+      return;
+    }
+    const paypalLive =
+      Boolean(user.paypalSubscriptionId) &&
+      subStatus !== "canceled" &&
+      subStatus !== "cancelled" &&
+      subStatus !== "expired";
+    if (paypalLive && currentKey === planType) {
+      res.status(409).json({
+        error: "You're already on this plan. Use Manage Billing to update PayPal or cancel.",
+        code: "already_on_plan",
       });
       return;
     }
@@ -219,14 +243,21 @@ router.post("/create-subscription", requireAuth, async (req: any, res) => {
       return;
     }
 
-    const approvalUrl = await createPayPalSubscription({
-      planId: plan.paypalPlanId,
-      userId,
-      planType,
-      email: user.email ?? null,
-    });
+    const approvalUrl = paypalLive && user.paypalSubscriptionId
+      ? await revisePayPalSubscription({
+          subscriptionId: user.paypalSubscriptionId,
+          planId: plan.paypalPlanId,
+          userId,
+          planType,
+        })
+      : await createPayPalSubscription({
+          planId: plan.paypalPlanId,
+          userId,
+          planType,
+          email: user.email ?? null,
+        });
 
-    res.json({ approvalUrl });
+    res.json({ approvalUrl, replaced: Boolean(paypalLive) });
   } catch (err) {
     console.error("create-subscription thrown error", err);
     if (err instanceof PayPalApiError) {
@@ -316,6 +347,8 @@ router.post("/sync-paypal-subscription", requireAuth, async (req: any, res) => {
     const plan = paypalPlanConfig(effectivePlan);
     const resolvedPlanType = dbPlanTypeFromPayPalBilling(effectivePlan, user.planType);
 
+    const previousPayPalId = (user.paypalSubscriptionId ?? "").trim();
+
     await db
       .update(usersTable)
       .set({
@@ -330,6 +363,15 @@ router.post("/sync-paypal-subscription", requireAuth, async (req: any, res) => {
         subscriptionPlan: effectivePlan,
       })
       .where(eq(usersTable.id, userId));
+
+    if (previousPayPalId && previousPayPalId !== subscriptionId) {
+      try {
+        const { cancelPayPalSubscription } = await import("../lib/paypal-cancel.js");
+        await cancelPayPalSubscription(previousPayPalId, "Replaced by a new InterpreterAI plan");
+      } catch (err) {
+        logger.warn({ err, userId, previousPayPalId }, "Could not cancel the previous PayPal subscription");
+      }
+    }
 
     logger.info(
       { userId, planType: resolvedPlanType, subscriptionPlan: effectivePlan, route: "sync-paypal-subscription" },
@@ -514,12 +556,21 @@ router.post("/paypal-webhook", async (req, res) => {
     if (eventType === "BILLING.SUBSCRIPTION.UPDATED") {
       const next = extractPayPalSubscriptionNextBillingTime(resource);
       const startAt = extractPayPalSubscriptionStartTime(resource);
-      if (next || startAt) {
-        const patch: Partial<typeof usersTable.$inferSelect> = {};
-        if (next) patch.subscriptionPeriodEndsAt = next;
-        if (startAt) patch.subscriptionStartedAt = startAt;
+      const effectivePlanType = await getEffectivePlanType();
+      const patch: Partial<typeof usersTable.$inferSelect> = {};
+      if (next) patch.subscriptionPeriodEndsAt = next;
+      if (startAt) patch.subscriptionStartedAt = startAt;
+      if (effectivePlanType && isBillingPlanType(effectivePlanType)) {
+        const plan = paypalPlanConfig(effectivePlanType);
+        const [currentUser] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
+        patch.planType = dbPlanTypeFromPayPalBilling(effectivePlanType, currentUser?.planType);
+        patch.dailyLimitMinutes = plan.dailyLimitMinutes;
+        patch.subscriptionPlan = effectivePlanType;
+        patch.subscriptionStatus = "active";
+      }
+      if (Object.keys(patch).length > 0) {
         await db.update(usersTable).set(patch).where(eq(usersTable.id, userId));
-        logger.info({ eventType, userId, next, startAt }, "PayPal subscription updated (billing dates)");
+        logger.info({ eventType, userId, next, startAt, effectivePlanType }, "PayPal subscription updated");
       }
     }
 
@@ -659,6 +710,7 @@ const TEST_PLAN_ACTIVATION_EMAIL = "mmorsyy1@gmail.com";
 /** Same `plan_type` values as the Admin → Users picker. Soniox X first (public default). */
 const ADMIN_TEST_PLAN_TYPES = [
   "trial-soniox-x",
+  "starter-soniox-x",
   "basic-soniox-x",
   "professional-soniox-x",
   "trial-openai",
@@ -678,6 +730,9 @@ function normalizeAdminTestPlanType(raw: unknown): AdminTestPlanType | null {
 function dailyLimitMinutesForAdminTestPlan(planType: AdminTestPlanType): number {
   if (isTrialLikePlanType(planType)) {
     return TRIAL_DAILY_LIMIT_MINUTES;
+  }
+  if (planType === "starter-soniox-x") {
+    return paypalPlanConfig("starter").dailyLimitMinutes;
   }
   if (planType === "basic-hetzner" || planType === "basic-soniox-x") {
     return paypalPlanConfig("basic").dailyLimitMinutes;

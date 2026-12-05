@@ -48,6 +48,7 @@ import {
   paypalPlanConfig,
   PUBLIC_BASIC_DAILY_LIMIT_MINUTES,
   PUBLIC_PROFESSIONAL_DAILY_LIMIT_MINUTES,
+  PUBLIC_STARTER_DAILY_LIMIT_MINUTES,
   subscriptionPeriodEndFallback,
 } from "../lib/paypal.js";
 import { sessionStore, liveSessionPresence } from "../lib/session-store.js";
@@ -78,7 +79,6 @@ import {
   appYearMonthContaining,
   countAppTimezoneWeekdaysInclusive,
   countAppCalendarDaysInclusive,
-  iterateAppYearMonthsInclusive,
   startOfAppDay,
   startOfAppDayFromIsoDate,
   startOfAppDayMinusDays,
@@ -114,7 +114,7 @@ const SONIOX_COMBINED_COST_PER_MIN = SONIOX_STT_COST_PER_MIN + SONIOX_NATIVE_TRA
 const PAID_BILLING_DAYS_PER_MONTH = 30;
 
 function roundAdminHours(n: number): number {
-  return Math.round(n * 10) / 10;
+  return Math.round(n * 100) / 100;
 }
 function roundAdminUsd(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
@@ -128,6 +128,7 @@ function planProductDailyHours(planType: string): number {
     p === "professional" ||
     p === "professional-libre" ||
     p === "professional-openai" ||
+    p === "professional-soniox-x" ||
     p === "platinum" ||
     p === "platinum-libre" ||
     p === "platinum-openai" ||
@@ -135,29 +136,20 @@ function planProductDailyHours(planType: string): number {
   ) {
     return PUBLIC_PROFESSIONAL_DAILY_LIMIT_MINUTES / 60;
   }
-  return PUBLIC_BASIC_DAILY_LIMIT_MINUTES / 60;
+  if (p === "starter" || p === "starter-soniox-x") {
+    return PUBLIC_STARTER_DAILY_LIMIT_MINUTES / 60;
+  }
+  if (p === "trial" || p === "trial-openai" || p === "trial-libre" || p === "trial-hetzner" || p === "trial-soniox-x") {
+    return TRIAL_DAILY_LIMIT_MINUTES / 60;
+  }
+  if (p === "basic" || p === "basic-openai" || p === "basic-libre" || p === "basic-hetzner" || p === "basic-soniox-x") {
+    return PUBLIC_BASIC_DAILY_LIMIT_MINUTES / 60;
+  }
+  return 0;
 }
 
 function sonioxUsdFromHours(hours: number): number {
   return roundAdminUsd(Math.max(0, hours) * SONIOX_COMBINED_COST_PER_HOUR);
-}
-
-/** Paid start: subscription date, else current period end minus 30 days, else signup. */
-function resolvePaidStartedAt(u: {
-  subscriptionStartedAt: Date | null;
-  subscriptionPeriodEndsAt: Date | null;
-  createdAt: Date;
-}): { at: Date; estimated: boolean } {
-  if (u.subscriptionStartedAt && Number.isFinite(u.subscriptionStartedAt.getTime())) {
-    return { at: u.subscriptionStartedAt, estimated: false };
-  }
-  if (u.subscriptionPeriodEndsAt && Number.isFinite(u.subscriptionPeriodEndsAt.getTime())) {
-    return {
-      at: new Date(u.subscriptionPeriodEndsAt.getTime() - BILLING_FALLBACK_MS),
-      estimated: true,
-    };
-  }
-  return { at: u.createdAt, estimated: true };
 }
 
 type PaidSubscriberRangeMode = "month" | "since_subscribe" | "custom";
@@ -181,7 +173,7 @@ async function buildPaidSubscriberReport(opts: {
   if (mode === "since_subscribe") {
     rangeStart = new Date("2000-01-01T00:00:00.000Z");
     rangeEndExclusive = now;
-    label = "Since each subscriber started";
+    label = "Every session, any plan";
   } else if (mode === "custom") {
     const from = startOfAppDayFromIsoDate(opts.from ?? "");
     const toDay = startOfAppDayFromIsoDate(opts.to ?? "");
@@ -218,111 +210,68 @@ async function buildPaidSubscriberReport(opts: {
     : countAppTimezoneWeekdaysInclusive(rangeStart, entitledLastInclusive);
   const calendarWeekendDays = Math.max(0, calendarDays - calendarWeekdays);
 
-  const [paidUsers, usageRows] = await Promise.all([
-    db
-      .select({
-        id: usersTable.id,
-        username: usersTable.username,
-        email: usersTable.email,
-        planType: usersTable.planType,
-        subscriptionStartedAt: usersTable.subscriptionStartedAt,
-        subscriptionPeriodEndsAt: usersTable.subscriptionPeriodEndsAt,
-        createdAt: usersTable.createdAt,
-      })
-      .from(usersTable)
-      .where(and(
-        eq(usersTable.isAdmin, false),
-        notInArray(usersTable.planType, [...TRIAL_LIKE_PLAN_TYPES]),
-      )),
-    db
-      .select({
-        userId: sql<number>`s.user_id`,
-        month: sql<string>`TO_CHAR(DATE_TRUNC('month', timezone('America/New_York', s.started_at)), 'YYYY-MM')`,
-        minutes: sql<number>`
-          COALESCE(SUM(CASE
-            WHEN s.started_at >= COALESCE(
-              ${usersTable.subscriptionStartedAt},
-              ${usersTable.subscriptionPeriodEndsAt} - interval '30 days',
-              ${usersTable.createdAt}
-            )
-              THEN (${sql.raw(effectiveSessionSecondsSqlAliasS())})
-            ELSE 0
-          END), 0) / 60.0`,
-      })
-      .from(sql`sessions s`)
-      .innerJoin(usersTable, sql`s.user_id = ${usersTable.id}`)
-      .where(and(
-        sql`s.started_at >= ${rangeStart}`,
-        sql`s.started_at < ${rangeEndExclusive}`,
-        eq(usersTable.isAdmin, false),
-        notInArray(usersTable.planType, [...TRIAL_LIKE_PLAN_TYPES]),
-      ))
-      .groupBy(sql`s.user_id`, sql`DATE_TRUNC('month', timezone('America/New_York', s.started_at))`),
-  ]);
+  const usageRows = await db
+    .select({
+      id: usersTable.id,
+      username: usersTable.username,
+      email: usersTable.email,
+      planType: usersTable.planType,
+      createdAt: usersTable.createdAt,
+      minutes: sql<number>`COALESCE(SUM((${sql.raw(effectiveSessionSecondsSqlAliasS())})), 0) / 60.0`,
+      sessions: sql<number>`COUNT(*) FILTER (WHERE (${sql.raw(effectiveSessionSecondsSqlAliasS())}) > 0)::int`,
+    })
+    .from(sql`sessions s`)
+    .innerJoin(usersTable, sql`s.user_id = ${usersTable.id}`)
+    .where(and(
+      sql`s.started_at >= ${rangeStart}`,
+      sql`s.started_at < ${rangeEndExclusive}`,
+    ))
+    .groupBy(usersTable.id, usersTable.username, usersTable.email, usersTable.planType, usersTable.createdAt)
+    .having(sql`COALESCE(SUM((${sql.raw(effectiveSessionSecondsSqlAliasS())})), 0) > 0`);
 
-  const minutesByUserMonth = new Map<string, number>();
-  for (const row of usageRows) {
-    minutesByUserMonth.set(`${Number(row.userId)}:${row.month}`, Math.max(0, Number(row.minutes) || 0));
-  }
-
-  const users = paidUsers.map((u) => {
-    const paid = resolvePaidStartedAt(u);
+  const users = usageRows.map((u) => {
+    const minutesUsed = Math.max(0, Number(u.minutes) || 0);
+    const hoursUsed = roundAdminHours(minutesUsed / 60);
+    const sessions = Math.max(0, Number(u.sessions) || 0);
+    const usedCostUsd = sonioxUsdFromHours(hoursUsed);
     const dailyHours = planProductDailyHours(u.planType);
-    const hoursPerPaidMonth = dailyHours * PAID_BILLING_DAYS_PER_MONTH;
-    const monthStart = new Date(Math.max(rangeStart.getTime(), paid.at.getTime()));
-    if (monthStart.getTime() >= rangeEndExclusive.getTime()) {
-      return null;
-    }
-    const months = iterateAppYearMonthsInclusive(monthStart, entitledLastInclusive)
-      .filter((ym) => !monthKey || ym === monthKey)
-      .map((ym) => {
-        const minutesUsed = minutesByUserMonth.get(`${u.id}:${ym}`) ?? 0;
-        const hoursUsed = minutesUsed / 60;
-        const hoursUnused = Math.max(0, hoursPerPaidMonth - hoursUsed);
-        const hoursOverage = Math.max(0, hoursUsed - hoursPerPaidMonth);
-        return {
-          month: ym,
-          billingDays: PAID_BILLING_DAYS_PER_MONTH,
-          dailyHours,
-          hoursEntitled: roundAdminHours(hoursPerPaidMonth),
-          hoursUsed: roundAdminHours(hoursUsed),
-          hoursUnused: roundAdminHours(hoursUnused),
-          hoursOverage: roundAdminHours(hoursOverage),
-          usedCostUsd: sonioxUsdFromHours(hoursUsed),
-          unusedCostUsd: sonioxUsdFromHours(hoursUnused),
-          entitledCostUsd: sonioxUsdFromHours(hoursPerPaidMonth),
-        };
-      });
-    const hoursEntitled = months.reduce((s, m) => s + m.hoursEntitled, 0);
-    const hoursUsed = months.reduce((s, m) => s + m.hoursUsed, 0);
-    const hoursUnused = months.reduce((s, m) => s + m.hoursUnused, 0);
-    const hoursOverage = months.reduce((s, m) => s + m.hoursOverage, 0);
-    const usedCostUsd = months.reduce((s, m) => s + m.usedCostUsd, 0);
-    const unusedCostUsd = months.reduce((s, m) => s + m.unusedCostUsd, 0);
-    const entitledCostUsd = months.reduce((s, m) => s + m.entitledCostUsd, 0);
     return {
       username: u.username,
       email: u.email ?? null,
       planType: u.planType,
-      subscribedAt: paid.at.toISOString(),
-      paidStartEstimated: paid.estimated,
-      monthsPaid: months.length,
+      subscribedAt: u.createdAt.toISOString(),
+      paidStartEstimated: false,
+      monthsPaid: 1,
+      sessions,
       dailyCapHours: dailyHours,
-      hoursEntitled: roundAdminHours(hoursEntitled),
-      hoursUsed: roundAdminHours(hoursUsed),
-      hoursUnused: roundAdminHours(hoursUnused),
-      hoursOverage: roundAdminHours(hoursOverage),
-      usedCostUsd: roundAdminUsd(usedCostUsd),
-      unusedCostUsd: roundAdminUsd(unusedCostUsd),
-      entitledCostUsd: roundAdminUsd(entitledCostUsd),
-      months,
+      hoursEntitled: 0,
+      hoursUsed,
+      hoursUnused: 0,
+      hoursOverage: 0,
+      usedCostUsd,
+      unusedCostUsd: 0,
+      entitledCostUsd: 0,
+      months: [] as Array<{
+        month: string;
+        billingDays: number;
+        dailyHours: number;
+        hoursEntitled: number;
+        hoursUsed: number;
+        hoursUnused: number;
+        hoursOverage: number;
+        usedCostUsd: number;
+        unusedCostUsd: number;
+        entitledCostUsd: number;
+      }>,
     };
-  }).filter((u): u is NonNullable<typeof u> => u != null && u.monthsPaid > 0)
-    .sort((a, b) => b.hoursUsed - a.hoursUsed || a.username.localeCompare(b.username));
+  }).sort((a, b) => b.hoursUsed - a.hoursUsed || a.username.localeCompare(b.username));
+
+  const totalMinutes = usageRows.reduce((sum, row) => sum + Math.max(0, Number(row.minutes) || 0), 0);
 
   const totals = users.reduce(
     (acc, u) => {
       acc.paidUsers += 1;
+      acc.sessions += u.sessions;
       acc.monthsPaid += u.monthsPaid;
       acc.hoursEntitled += u.hoursEntitled;
       acc.hoursUsed += u.hoursUsed;
@@ -335,6 +284,7 @@ async function buildPaidSubscriberReport(opts: {
     },
     {
       paidUsers: 0,
+      sessions: 0,
       monthsPaid: 0,
       hoursEntitled: 0,
       hoursUsed: 0,
@@ -365,15 +315,16 @@ async function buildPaidSubscriberReport(opts: {
       costPerHourCombined: SONIOX_COMBINED_COST_PER_HOUR,
       totals: {
         paidUsers: totals.paidUsers,
+        sessions: totals.sessions,
         monthsPaid: totals.monthsPaid,
         hoursEntitled: roundAdminHours(totals.hoursEntitled),
-        hoursUsed: roundAdminHours(totals.hoursUsed),
+        hoursUsed: roundAdminHours(totalMinutes / 60),
         hoursUnused: roundAdminHours(totals.hoursUnused),
         hoursOverage: roundAdminHours(totals.hoursOverage),
-        usedCostUsd: roundAdminUsd(totals.usedCostUsd),
+        usedCostUsd: sonioxUsdFromHours(totalMinutes / 60),
         unusedCostUsd: roundAdminUsd(totals.unusedCostUsd),
         entitledCostUsd: roundAdminUsd(totals.entitledCostUsd),
-        estSonioxCostUsd: roundAdminUsd(totals.usedCostUsd),
+        estSonioxCostUsd: sonioxUsdFromHours(totalMinutes / 60),
       },
       users,
     },
@@ -438,7 +389,7 @@ function paidBillingWindowForUser(
 }
 
 const SONIOX_NATIVE_ANALYTICS_WHERE = sql`(
-  LOWER(${usersTable.planType}) IN ('trial-openai', 'basic-hetzner', 'professional-libre', 'trial-soniox-x', 'trial-hetzner', 'basic-soniox-x', 'professional-soniox-x')
+  LOWER(${usersTable.planType}) IN ('trial-openai', 'basic-hetzner', 'professional-libre', 'trial-soniox-x', 'trial-hetzner', 'starter-soniox-x', 'basic-soniox-x', 'professional-soniox-x')
 )`;
 const HETZNER_MT_ANALYTICS_WHERE = sql`(
   LOWER(${usersTable.planType}) IN ('basic-libre', 'basic', 'professional')
@@ -830,7 +781,7 @@ router.get("/users", requireAdmin, async (_req, res) => {
       userId: sessionsTable.userId,
       totalMinutes: sql<number>`
         COALESCE(SUM(${effectiveSessionSecondsSql()}), 0) / 60.0`,
-      sessionCount: sql<number>`COUNT(*)::int`,
+      sessionCount: sql<number>`COUNT(*) FILTER (WHERE (${effectiveSessionSecondsSql()}) > 0)::int`,
     })
       .from(sessionsTable)
       .groupBy(sessionsTable.userId),
@@ -1033,9 +984,8 @@ router.get("/users", requireAdmin, async (_req, res) => {
       paidBillingRollupCost += Number(paidBilling.paidBillingEstSonioxCostUsd);
     }
     const monthMinutes = calendarMonthUsageMap.get(u.id) ?? 0;
-    const isPaidCustomer = !u.isAdmin && !isTrialLikePlanType(u.planType);
     let calendarMonth: Record<string, string | number | boolean> | null = null;
-    if (isPaidCustomer) {
+    if (monthMinutes > 0) {
       const monthHours = monthMinutes / 60;
       const monthCost =
         Math.round(
@@ -1116,7 +1066,7 @@ router.get("/users", requireAdmin, async (_req, res) => {
       calendarMonthWeekendDays: calendarMonthWeekendDays,
       includesWeekends: true,
       description:
-        "Admin-only: paid (non-trial) customers only. Hours and estimated Soniox STT+translation cost for the current America/New_York calendar month. Eligible-day counts include Saturday and Sunday (full week).",
+        "Hours from every session this America/New_York calendar month, any plan including trial. Same seconds as the dashboard month total.",
     },
   });
 });
@@ -1299,6 +1249,7 @@ router.get("/stats", requireAdmin, async (_req, res) => {
   const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
   // Midnight America/New_York so "today" is a calendar day in app time, not a rolling 24h window.
   const startOfToday   = startOfAppDay(now);
+  const startOfMonth   = startOfAppMonth(now);
   const sevenDaysAgo   = new Date(Date.now() - 7  * 24 * 60 * 60 * 1000);
   const thirtyDaysAgo  = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
 
@@ -1320,20 +1271,28 @@ router.get("/stats", requireAdmin, async (_req, res) => {
     allRegisteredUsersRow,
     stackMinutesTodayRows,
   ] = await Promise.all([
-    // Active users (all roles): last_activity within the past 5 minutes
-    db.select({ count: sql<number>`COUNT(*)` })
-      .from(usersTable)
-      .where(gt(usersTable.lastActivity, fiveMinutesAgo)),
+    // Active users: someone in a session in the last 5 minutes (any plan, including trial).
+    db.select({ count: sql<number>`COUNT(DISTINCT s.user_id)` })
+      .from(sql`sessions s`)
+      .innerJoin(usersTable, sql`s.user_id = ${usersTable.id}`)
+      .where(and(
+        sql`(s.ended_at IS NULL OR s.started_at >= ${fiveMinutesAgo} OR s.ended_at >= ${fiveMinutesAgo})`,
+        sql`(${sql.raw(effectiveSessionSecondsSqlAliasS())}) > 0`,
+      )),
 
     // Non-admin users only — SaaS / MRR segment
     db.select({ count: sql<number>`COUNT(*)` })
       .from(usersTable)
       .where(sql`${usersTable.isAdmin} = false`),
 
-    // Daily active users (all roles): last_activity since midnight (America/New_York) today
-    db.select({ count: sql<number>`COUNT(*)` })
-      .from(usersTable)
-      .where(gt(usersTable.lastActivity, startOfToday)),
+    // Daily active users: distinct people with session time since midnight (America/New_York).
+    db.select({ count: sql<number>`COUNT(DISTINCT s.user_id)` })
+      .from(sql`sessions s`)
+      .innerJoin(usersTable, sql`s.user_id = ${usersTable.id}`)
+      .where(and(
+        sql`s.started_at >= ${startOfToday}`,
+        sql`(${sql.raw(effectiveSessionSecondsSqlAliasS())}) > 0`,
+      )),
 
     // Minutes used today — every account, including admins (since midnight America/New_York).
     // Includes live sessions by using elapsed time when duration_seconds is not yet set.
@@ -1343,16 +1302,16 @@ router.get("/stats", requireAdmin, async (_req, res) => {
       .where(sql`s.started_at >= ${startOfToday}`),
 
     // Minutes used this week — every account, including admins
-    db.select({ total: sql<number>`COALESCE(SUM(s.duration_seconds), 0) / 60.0` })
+    db.select({ total: sql<number>`COALESCE(SUM((${sql.raw(effectiveSessionSecondsSqlAliasS())})), 0) / 60.0` })
       .from(sql`sessions s`)
       .innerJoin(usersTable, sql`s.user_id = ${usersTable.id}`)
       .where(sql`s.started_at > ${sevenDaysAgo}`),
 
-    // Minutes used this month — every account, including admins
-    db.select({ total: sql<number>`COALESCE(SUM(s.duration_seconds), 0) / 60.0` })
+    // Minutes used this calendar month (America/New_York) — every account, including admins.
+    db.select({ total: sql<number>`COALESCE(SUM((${sql.raw(effectiveSessionSecondsSqlAliasS())})), 0) / 60.0` })
       .from(sql`sessions s`)
       .innerJoin(usersTable, sql`s.user_id = ${usersTable.id}`)
-      .where(sql`s.started_at > ${thirtyDaysAgo}`),
+      .where(sql`s.started_at >= ${startOfMonth}`),
 
     // Real API cost breakdown today — every account, including admins (since midnight America/New_York).
     // Completed sessions: use real stored soniox_cost and translation_cost.
@@ -1372,7 +1331,7 @@ router.get("/stats", requireAdmin, async (_req, res) => {
       .innerJoin(usersTable, sql`s.user_id = ${usersTable.id}`)
       .where(and(
         sql`s.started_at >= ${startOfToday}`,
-        sql`(s.duration_seconds >= 30 OR s.ended_at IS NULL)`,
+        sql`(${sql.raw(effectiveSessionSecondsSqlAliasS())}) > 0`,
       )),
 
     // Open (live) sessions — same list as /active-sessions, admins included
@@ -1403,13 +1362,13 @@ router.get("/stats", requireAdmin, async (_req, res) => {
       .where(sql`${usersTable.isAdmin} = false`),
 
     // Average completed session duration (all accounts, last 30 days)
-    db.select({ avg: sql<number>`COALESCE(AVG(s.duration_seconds), 0)` })
+    db.select({ avg: sql<number>`COALESCE(AVG((${sql.raw(effectiveSessionSecondsSqlAliasS())})), 0)` })
       .from(sql`sessions s`)
       .innerJoin(usersTable, sql`s.user_id = ${usersTable.id}`)
       .where(and(
         sql`s.started_at > ${thirtyDaysAgo}`,
         sql`s.ended_at IS NOT NULL`,
-        sql`s.duration_seconds > 0`,
+        sql`(${sql.raw(effectiveSessionSecondsSqlAliasS())}) > 0`,
       )),
 
     // Session count today — all users (since midnight America/New_York).
@@ -1418,7 +1377,7 @@ router.get("/stats", requireAdmin, async (_req, res) => {
       .innerJoin(usersTable, sql`s.user_id = ${usersTable.id}`)
       .where(and(
         sql`s.started_at >= ${startOfToday}`,
-        sql`(s.duration_seconds >= 30 OR s.ended_at IS NULL)`,
+        sql`(${sql.raw(effectiveSessionSecondsSqlAliasS())}) > 0`,
       )),
 
     // Paying (non-trial, non-admin) users
@@ -1443,7 +1402,7 @@ router.get("/stats", requireAdmin, async (_req, res) => {
       .innerJoin(usersTable, sql`s.user_id = ${usersTable.id}`)
       .where(and(
         sql`s.started_at >= ${startOfToday}`,
-        sql`(s.duration_seconds >= 30 OR s.ended_at IS NULL)`,
+        sql`(${sql.raw(effectiveSessionSecondsSqlAliasS())}) > 0`,
       )),
 
     // All registered users (admins + customers) — headline "Total Users"
@@ -1453,7 +1412,7 @@ router.get("/stats", requireAdmin, async (_req, res) => {
     db.select({
       stack: sql<string>`
         CASE
-          WHEN LOWER(${usersTable.planType}) IN ('trial-openai', 'basic-hetzner', 'professional-libre', 'trial-soniox-x', 'trial-hetzner', 'basic-soniox-x', 'professional-soniox-x') THEN 'soniox'
+          WHEN LOWER(${usersTable.planType}) IN ('trial-openai', 'basic-hetzner', 'professional-libre', 'trial-soniox-x', 'trial-hetzner', 'starter-soniox-x', 'basic-soniox-x', 'professional-soniox-x') THEN 'soniox'
           WHEN LOWER(${usersTable.planType}) IN ('basic-libre', 'basic', 'professional') THEN 'hetzner'
           ELSE 'openai'
         END`,
@@ -1470,11 +1429,11 @@ router.get("/stats", requireAdmin, async (_req, res) => {
       .innerJoin(usersTable, sql`s.user_id = ${usersTable.id}`)
       .where(and(
         sql`s.started_at >= ${startOfToday}`,
-        sql`(s.duration_seconds >= 30 OR s.ended_at IS NULL)`,
+        sql`(${sql.raw(effectiveSessionSecondsSqlAliasS())}) > 0`,
       ))
       .groupBy(sql`
         CASE
-          WHEN LOWER(${usersTable.planType}) IN ('trial-openai', 'basic-hetzner', 'professional-libre', 'trial-soniox-x', 'trial-hetzner', 'basic-soniox-x', 'professional-soniox-x') THEN 'soniox'
+          WHEN LOWER(${usersTable.planType}) IN ('trial-openai', 'basic-hetzner', 'professional-libre', 'trial-soniox-x', 'trial-hetzner', 'starter-soniox-x', 'basic-soniox-x', 'professional-soniox-x') THEN 'soniox'
           WHEN LOWER(${usersTable.planType}) IN ('basic-libre', 'basic', 'professional') THEN 'hetzner'
           ELSE 'openai'
         END`),
@@ -1650,7 +1609,7 @@ router.get("/analytics", requireAdmin, async (_req, res) => {
       .innerJoin(usersTable, sql`s.user_id = ${usersTable.id}`)
       .where(and(
         sql`s.started_at >= ${fourteenAgo}`,
-        sql`(s.duration_seconds >= 30 OR s.ended_at IS NULL)`,
+        sql`(${sql.raw(effectiveSessionSecondsSqlAliasS())}) > 0`,
       ))
       .groupBy(sql`DATE_TRUNC('day', timezone('America/New_York', s.started_at))`)
       .orderBy(sql`DATE_TRUNC('day', timezone('America/New_York', s.started_at))`),
@@ -1660,7 +1619,7 @@ router.get("/analytics", requireAdmin, async (_req, res) => {
       minutes:     sql<number>`COALESCE(SUM((${sql.raw(effectiveSessionSecondsSqlAliasS())})), 0) / 60.0`,
       sonioxNativeMinutes: sql<number>`
         COALESCE(SUM(CASE
-          WHEN LOWER(${usersTable.planType}) IN ('trial-openai', 'basic-hetzner', 'professional-libre', 'trial-soniox-x', 'trial-hetzner', 'basic-soniox-x', 'professional-soniox-x')
+          WHEN LOWER(${usersTable.planType}) IN ('trial-openai', 'basic-hetzner', 'professional-libre', 'trial-soniox-x', 'trial-hetzner', 'starter-soniox-x', 'basic-soniox-x', 'professional-soniox-x')
             THEN (${sql.raw(effectiveSessionSecondsSqlAliasS())})
           ELSE 0
         END), 0) / 60.0`,
@@ -1678,19 +1637,16 @@ router.get("/analytics", requireAdmin, async (_req, res) => {
       .innerJoin(usersTable, sql`s.user_id = ${usersTable.id}`)
       .where(and(
         sql`s.started_at >= ${todayStartNy}`,
-        sql`(s.duration_seconds >= 30 OR s.ended_at IS NULL)`,
+        sql`(${sql.raw(effectiveSessionSecondsSqlAliasS())}) > 0`,
       )),
 
-    // Minutes transcribed this month — every account, including admins
+    // Minutes transcribed this month — every account, including admins. Same seconds as today.
     db.select({
-      minutes: sql<number>`COALESCE(SUM(s.duration_seconds), 0) / 60.0`,
+      minutes: sql<number>`COALESCE(SUM((${sql.raw(effectiveSessionSecondsSqlAliasS())})), 0) / 60.0`,
     })
       .from(sql`sessions s`)
       .innerJoin(usersTable, sql`s.user_id = ${usersTable.id}`)
-      .where(and(
-        sql`s.started_at >= ${startOfMonthNy}`,
-        sql`s.duration_seconds >= 30`,
-      )),
+      .where(sql`s.started_at >= ${startOfMonthNy}`),
 
     // Conversion metrics
     db.select({
@@ -1769,14 +1725,11 @@ ${sql.raw(effectiveSessionSecondsSqlAliasS())}
     db.select({
       stt: sql<number>`COALESCE(SUM(COALESCE(s.soniox_cost, 0)), 0)`,
       storedTranslation: sql<number>`COALESCE(SUM(COALESCE(s.translation_cost, 0)), 0)`,
-      minutes: sql<number>`COALESCE(SUM(s.duration_seconds), 0) / 60.0`,
+      minutes: sql<number>`COALESCE(SUM((${sql.raw(effectiveSessionSecondsSqlAliasS())})), 0) / 60.0`,
     })
       .from(sql`sessions s`)
       .innerJoin(usersTable, sql`s.user_id = ${usersTable.id}`)
-      .where(and(
-        sql`s.started_at >= ${startOfMonthNy}`,
-        sql`s.duration_seconds >= 30`,
-      )),
+      .where(sql`s.started_at >= ${startOfMonthNy}`),
 
     // Active paid base (current).
     db.select({ count: sql<number>`COUNT(*)` })
@@ -1920,12 +1873,24 @@ router.get("/analytics/extended", requireAdmin, async (req, res) => {
 
   // ── Resolve time range ────────────────────────────────────────────────────
   let rangeStart: Date;
+  let rangeEndExclusive: Date | null = null;
   const range = (req.query.range as string) ?? "30d";
   const fromQ  = req.query.from as string | undefined;
   const toQ    = req.query.to   as string | undefined;
 
   if (range === "custom" && fromQ && toQ) {
-    rangeStart = new Date(fromQ + "T00:00:00Z");
+    const from = startOfAppDayFromIsoDate(fromQ);
+    const toDay = startOfAppDayFromIsoDate(toQ);
+    if (!from || !toDay) {
+      res.status(400).json({ error: "Custom range needs from and to as YYYY-MM-DD." });
+      return;
+    }
+    if (from.getTime() > toDay.getTime()) {
+      res.status(400).json({ error: "Custom range from must be on or before to." });
+      return;
+    }
+    rangeStart = from;
+    rangeEndExclusive = appCalendarStartOfDayPlusDays(toDay, 1);
   } else if (range === "24h") {
     rangeStart = new Date(now.getTime() - 24 * 60 * 60 * 1000);
   } else if (range === "7d") {
@@ -1933,6 +1898,12 @@ router.get("/analytics/extended", requireAdmin, async (req, res) => {
   } else {
     rangeStart = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
   }
+
+  const rangeWhere = and(
+    sql`s.started_at >= ${rangeStart}`,
+    rangeEndExclusive ? sql`s.started_at < ${rangeEndExclusive}` : sql`TRUE`,
+    sql`(${sql.raw(effectiveSessionSecondsSqlAliasS())}) > 0`,
+  );
 
   const [costRows, activeRows, trialRows] = await Promise.all([
 
@@ -1948,7 +1919,7 @@ router.get("/analytics/extended", requireAdmin, async (req, res) => {
       translationCost: sql<number>`COALESCE(SUM(COALESCE(s.translation_cost, 0)), 0)`,
       sonioxNativeMinutes: sql<number>`
         COALESCE(SUM(CASE
-          WHEN LOWER(${usersTable.planType}) IN ('trial-openai', 'basic-hetzner', 'professional-libre', 'trial-soniox-x', 'trial-hetzner', 'basic-soniox-x', 'professional-soniox-x')
+          WHEN LOWER(${usersTable.planType}) IN ('trial-openai', 'basic-hetzner', 'professional-libre', 'trial-soniox-x', 'trial-hetzner', 'starter-soniox-x', 'basic-soniox-x', 'professional-soniox-x')
             THEN (${sql.raw(effectiveSessionSecondsSqlAliasS())})
           ELSE 0
         END), 0) / 60.0`,
@@ -1962,13 +1933,11 @@ router.get("/analytics/extended", requireAdmin, async (req, res) => {
         END), 0)`,
       sessions:        sql<number>`COUNT(*)`,
       uniqueUsers:     sql<number>`COUNT(DISTINCT s.user_id)`,
+      minutes:         sql<number>`COALESCE(SUM((${sql.raw(effectiveSessionSecondsSqlAliasS())})), 0) / 60.0`,
     })
       .from(sql`sessions s`)
       .innerJoin(usersTable, sql`s.user_id = ${usersTable.id}`)
-      .where(and(
-        sql`s.started_at >= ${rangeStart}`,
-        sql`(s.duration_seconds >= 30 OR s.ended_at IS NULL)`,
-      )),
+      .where(rangeWhere),
 
     // ── Live sessions load (always real-time — ignores range; admins included) ─
     db.select({
@@ -2021,6 +1990,7 @@ ${sql.raw(effectiveSessionSecondsSqlAliasS())}
   const totalCost     = +(Number(cr?.totalCost ?? 0) + Number(sonioxTranslationEst)).toFixed(4);
   const sessions      =   Number(cr?.sessions      ?? 0);
   const uniqueUsers   =   Number(cr?.uniqueUsers   ?? 0);
+  const hoursUsed     =   +((Number(cr?.minutes ?? 0)) / 60).toFixed(1);
 
   const ar            = activeRows[0];
 
@@ -2034,6 +2004,7 @@ ${sql.raw(effectiveSessionSecondsSqlAliasS())}
       totalCost,
       sessions,
       uniqueUsers,
+      hoursUsed,
     },
     efficiency: {
       costPerSession: sessions  > 0 ? +(totalCost / sessions ).toFixed(4) : 0,
@@ -3062,8 +3033,13 @@ router.get("/system-monitor", requireAdmin, async (_req, res) => {
     sessionsStartedRow,
     sessionsEndedRow,
   ] = await Promise.all([
-    db.select({ count: sql<number>`COUNT(*)::int` }).from(usersTable)
-      .where(gt(usersTable.lastActivity, since5min)),
+    db.select({ count: sql<number>`COUNT(DISTINCT ${sessionsTable.userId})::int` })
+      .from(sessionsTable)
+      .where(sql`(
+        ${sessionsTable.endedAt} IS NULL
+        OR ${sessionsTable.startedAt} >= ${since5min}
+        OR ${sessionsTable.endedAt} >= ${since5min}
+      ) AND (${effectiveSessionSecondsSql()}) > 0`),
 
     db.select({ count: sql<number>`COUNT(*)::int` })
       .from(sessionsTable)

@@ -184,11 +184,11 @@ export default function AdminMarketingDemo() {
     if (!meFetched || meLoading) return;
     if (!me) {
       if (meError && !(meError instanceof ApiError)) return;
-      setLocation(loginUrlForReturnTo("/admin/demo-marketing"));
+      setLocation(loginUrlForReturnTo("/admin/demo-marketing"), { replace: true });
       return;
     }
     if (!me.isAdmin) {
-      setLocation("/workspace");
+      setLocation("/workspace", { replace: true });
     }
   }, [me, meLoading, meFetched, meError, setLocation]);
 
