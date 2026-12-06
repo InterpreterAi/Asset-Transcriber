@@ -1571,27 +1571,19 @@ router.get("/stats", requireAdmin, async (_req, res) => {
     allRegisteredUsersRow,
     stackMinutesTodayRows,
   ] = await Promise.all([
-    // Active users: someone in a session in the last 5 minutes (any plan, including trial).
-    db.select({ count: sql<number>`COUNT(DISTINCT s.user_id)` })
-      .from(sql`sessions s`)
-      .innerJoin(usersTable, sql`s.user_id = ${usersTable.id}`)
-      .where(and(
-        sql`(s.ended_at IS NULL OR s.started_at >= ${fiveMinutesAgo} OR s.ended_at >= ${fiveMinutesAgo})`,
-        sql`(${sql.raw(effectiveSessionSecondsSqlAliasS())}) > 0`,
-      )),
+    // Active now: last_activity within the past 5 minutes (any role, including a visit with no session yet).
+    db.select({ count: sql<number>`COUNT(*)` })
+      .from(usersTable)
+      .where(gt(usersTable.lastActivity, fiveMinutesAgo)),
 
     // Every account, including admins — same segment as the other SaaS numbers.
     db.select({ count: sql<number>`COUNT(*)` })
       .from(usersTable),
 
-    // Daily active users: distinct people with session time since midnight (America/New_York).
-    db.select({ count: sql<number>`COUNT(DISTINCT s.user_id)` })
-      .from(sql`sessions s`)
-      .innerJoin(usersTable, sql`s.user_id = ${usersTable.id}`)
-      .where(and(
-        sql`s.started_at >= ${startOfToday}`,
-        sql`(${sql.raw(effectiveSessionSecondsSqlAliasS())}) > 0`,
-      )),
+    // Active today: last_activity since midnight (America/New_York). Same people as the Users “today” filter.
+    db.select({ count: sql<number>`COUNT(*)` })
+      .from(usersTable)
+      .where(gt(usersTable.lastActivity, startOfToday)),
 
     // Minutes used today — every account, including admins (since midnight America/New_York).
     // Includes live sessions by using elapsed time when duration_seconds is not yet set.
@@ -3341,13 +3333,8 @@ router.get("/system-monitor", requireAdmin, async (_req, res) => {
     sessionsStartedRow,
     sessionsEndedRow,
   ] = await Promise.all([
-    db.select({ count: sql<number>`COUNT(DISTINCT ${sessionsTable.userId})::int` })
-      .from(sessionsTable)
-      .where(sql`(
-        ${sessionsTable.endedAt} IS NULL
-        OR ${sessionsTable.startedAt} >= ${since5min}
-        OR ${sessionsTable.endedAt} >= ${since5min}
-      ) AND (${effectiveSessionSecondsSql()}) > 0`),
+    db.select({ count: sql<number>`COUNT(*)::int` }).from(usersTable)
+      .where(gt(usersTable.lastActivity, since5min)),
 
     db.select({ count: sql<number>`COUNT(*)::int` })
       .from(sessionsTable)
