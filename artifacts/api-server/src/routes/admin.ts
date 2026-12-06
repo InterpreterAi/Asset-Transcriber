@@ -414,8 +414,7 @@ async function buildUsageLedger(): Promise<Record<string, unknown>> {
         createdAt: usersTable.createdAt,
         dailyLimitMinutes: usersTable.dailyLimitMinutes,
       })
-      .from(usersTable)
-      .where(eq(usersTable.isAdmin, false)),
+      .from(usersTable),
     db
       .select({
         userId: sql<number>`s.user_id`,
@@ -426,7 +425,6 @@ async function buildUsageLedger(): Promise<Record<string, unknown>> {
       })
       .from(sql`sessions s`)
       .innerJoin(usersTable, sql`s.user_id = ${usersTable.id}`)
-      .where(eq(usersTable.isAdmin, false))
       .groupBy(sql`s.user_id`),
   ]);
 
@@ -604,7 +602,7 @@ function paidBillingWindowForUser(
   u: (typeof usersTable)["$inferSelect"],
   minutesInPeriod: number,
 ): Record<string, string | number | boolean> | null {
-  if (u.isAdmin || isTrialLikePlanType(u.planType)) return null;
+  if (isTrialLikePlanType(u.planType)) return null;
   const start = new Date(u.subscriptionStartedAt ?? u.createdAt);
   const end = new Date(
     u.subscriptionPeriodEndsAt?.getTime() ?? start.getTime() + BILLING_FALLBACK_MS,
@@ -1356,7 +1354,7 @@ router.get("/users", requireAdmin, async (_req, res) => {
       totalEstSonioxCostUsdThisPeriod: Math.round(paidBillingRollupCost * 100) / 100,
       includesWeekends: true,
       description:
-        "Admin-only estimate: non-admin paid plans. Billing window = subscription_started_at (or signup created_at) through subscription_period_ends_at (or start + 30 days). Eligible hours = (daily_limit_minutes/60) × calendar days in that window (Sat/Sun included). Session minutes counted when session started inside the window. Soniox cost ≈ STT ($0.0025/min) + native translation ($0.001/min).",
+        "Admin-only estimate: every paid plan, including the admin account. Billing window = subscription_started_at (or signup created_at) through subscription_period_ends_at (or start + 30 days). Eligible hours = (daily_limit_minutes/60) × calendar days in that window (Sat/Sun included). Session minutes counted when session started inside the window. Soniox cost ≈ STT ($0.0025/min) + native translation ($0.001/min).",
     },
     paidCalendarMonthRollup: {
       paidUsersInRollup: paidCalendarMonthUserCount,
@@ -1582,10 +1580,9 @@ router.get("/stats", requireAdmin, async (_req, res) => {
         sql`(${sql.raw(effectiveSessionSecondsSqlAliasS())}) > 0`,
       )),
 
-    // Non-admin users only — SaaS / MRR segment
+    // Every account, including admins — same segment as the other SaaS numbers.
     db.select({ count: sql<number>`COUNT(*)` })
-      .from(usersTable)
-      .where(sql`${usersTable.isAdmin} = false`),
+      .from(usersTable),
 
     // Daily active users: distinct people with session time since midnight (America/New_York).
     db.select({ count: sql<number>`COUNT(DISTINCT s.user_id)` })
@@ -1661,10 +1658,9 @@ router.get("/stats", requireAdmin, async (_req, res) => {
       .where(isNull(sessionsTable.endedAt))
       .orderBy(sessionsTable.startedAt),
 
-    // All non-admin users for MRR calculation
+    // Every account for MRR and the engine map, including admins.
     db.select({ planType: usersTable.planType })
-      .from(usersTable)
-      .where(sql`${usersTable.isAdmin} = false`),
+      .from(usersTable),
 
     // Average completed session duration (all accounts, last 30 days)
     db.select({ avg: sql<number>`COALESCE(AVG((${sql.raw(effectiveSessionSecondsSqlAliasS())})), 0)` })
@@ -1685,21 +1681,15 @@ router.get("/stats", requireAdmin, async (_req, res) => {
         sql`(${sql.raw(effectiveSessionSecondsSqlAliasS())}) > 0`,
       )),
 
-    // Paying (non-trial, non-admin) users
+    // Paying (non-trial) users, including admins on a paid plan.
     db.select({ count: sql<number>`COUNT(*)` })
       .from(usersTable)
-      .where(and(
-        notInArray(usersTable.planType, [...TRIAL_LIKE_PLAN_TYPES]),
-        sql`${usersTable.isAdmin} = false`,
-      )),
+      .where(notInArray(usersTable.planType, [...TRIAL_LIKE_PLAN_TYPES])),
 
-    // Trial users (non-admin)
+    // Trial users, including admins on a trial plan.
     db.select({ count: sql<number>`COUNT(*)` })
       .from(usersTable)
-      .where(and(
-        inArray(usersTable.planType, [...TRIAL_LIKE_PLAN_TYPES]),
-        sql`${usersTable.isAdmin} = false`,
-      )),
+      .where(inArray(usersTable.planType, [...TRIAL_LIKE_PLAN_TYPES])),
 
     // Sessions today — all accounts (pairs with costTodayRow for cost/session)
     db.select({ count: sql<number>`COUNT(*)` })
@@ -1786,7 +1776,7 @@ router.get("/stats", requireAdmin, async (_req, res) => {
   const translateCostToday = +(sonioxTranslationEstToday + openaiTranslationCostToday + hetznerTranslationCostToday).toFixed(4);
   const totalCostToday     = +(sonioxCostToday + translateCostToday).toFixed(4);
 
-  // MRR estimate: sum up plan prices for all non-admin, non-trial users
+  // MRR estimate: plan price for every non-trial account, including admins.
   const mrrEstimate = allUsersForMrr.reduce((sum, u) => {
     return sum + (PLAN_PRICES[u.planType] ?? 0);
   }, 0);
@@ -1825,7 +1815,7 @@ router.get("/stats", requireAdmin, async (_req, res) => {
     activeUsers:       Number(activeRow[0]?.count  ?? 0),
     /** Every row in `users` (admins included). */
     totalUsers:        allRegistered,
-    /** Non-admin accounts — SaaS metrics / costs still use this segment where noted. */
+    /** Every account, including admins. */
     customerUsers,
     dailyActiveUsers:  Number(dauRow[0]?.count     ?? 0),
     minutesToday,
@@ -1904,7 +1894,7 @@ router.get("/analytics", requireAdmin, async (_req, res) => {
       count: sql<number>`COUNT(*)`,
     })
       .from(usersTable)
-      .where(and(gte(usersTable.createdAt, thirtyAgo), sql`${usersTable.isAdmin} = false`))
+      .where(gte(usersTable.createdAt, thirtyAgo))
       .groupBy(sql`DATE_TRUNC('day', timezone('America/New_York', ${usersTable.createdAt}))`)
       .orderBy(sql`DATE_TRUNC('day', timezone('America/New_York', ${usersTable.createdAt}))`),
 
@@ -1962,7 +1952,6 @@ router.get("/analytics", requireAdmin, async (_req, res) => {
       count:    sql<number>`COUNT(*)`,
     })
       .from(usersTable)
-      .where(sql`${usersTable.isAdmin} = false`)
       .groupBy(usersTable.planType),
 
     // Top 10 users by live-accurate usage today (session-derived, admins included)
@@ -2039,19 +2028,15 @@ ${sql.raw(effectiveSessionSecondsSqlAliasS())}
       .innerJoin(usersTable, sql`s.user_id = ${usersTable.id}`)
       .where(sql`s.started_at >= ${startOfMonthNy}`),
 
-    // Active paid base (current).
+    // Active paid base (current), including admins on a paid plan.
     db.select({ count: sql<number>`COUNT(*)` })
       .from(usersTable)
-      .where(and(
-        sql`${usersTable.isAdmin} = false`,
-        notInArray(usersTable.planType, [...TRIAL_LIKE_PLAN_TYPES]),
-      )),
+      .where(notInArray(usersTable.planType, [...TRIAL_LIKE_PLAN_TYPES])),
 
-    // Monthly churn signals among paid users.
+    // Monthly churn signals among paid users, including admins.
     db.select({ count: sql<number>`COUNT(*)` })
       .from(usersTable)
       .where(and(
-        sql`${usersTable.isAdmin} = false`,
         notInArray(usersTable.planType, [...TRIAL_LIKE_PLAN_TYPES]),
         sql`(
           COALESCE(${usersTable.subscriptionStatus}, '') ILIKE 'cancel%'
