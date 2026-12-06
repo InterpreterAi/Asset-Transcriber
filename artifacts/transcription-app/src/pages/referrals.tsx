@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
-import { Copy, Check, Zap, Mic2, BookOpen, BarChart3, CreditCard, CalendarDays, Gift } from "lucide-react";
+import { ArrowLeft, Copy, Check, Zap, Mic2, BookOpen, BarChart3, CreditCard, CalendarDays, Gift } from "lucide-react";
 import { ApiError, getGetMeQueryKey, useGetMe } from "@workspace/api-client-react";
 import { loginUrlForReturnTo } from "@/lib/auth-redirect";
+import { goBackOr } from "@/lib/url-page-state";
 
 type ReferralsPayload = {
   referralLink: string;
@@ -92,13 +93,19 @@ export default function ReferralsPage() {
   return (
     <div className="min-h-screen bg-background">
       <header className="w-full border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/75">
-        <div className="mx-auto max-w-5xl px-4 h-14 flex items-center justify-between">
-          <button onClick={() => setLocation("/workspace")} className="flex items-center gap-2 text-foreground">
+        <div className="mx-auto max-w-5xl px-4 h-14 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+          <button type="button" onClick={() => goBackOr("/workspace", setLocation)} className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground shrink-0">
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Back
+          </button>
+          <button onClick={() => setLocation("/workspace")} className="flex items-center gap-2 text-foreground min-w-0">
             <span className="w-7 h-7 rounded-lg bg-primary/10 text-primary flex items-center justify-center">
               <Zap className="w-3.5 h-3.5" strokeWidth={2.2} />
             </span>
             <span className="font-semibold text-base">Interpreter<span className="text-primary">AI</span></span>
           </button>
+          </div>
           <button onClick={() => setLocation("/account")} className="text-sm text-muted-foreground hover:text-foreground">
             Account
           </button>

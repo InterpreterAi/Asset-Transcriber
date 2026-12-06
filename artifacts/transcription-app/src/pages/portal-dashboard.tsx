@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
 import { ApiError, getGetMeQueryKey, useGetMe } from "@workspace/api-client-react";
-import { BarChart3, BookOpen, CalendarDays, CreditCard, Gift, LifeBuoy, Mic2, Zap } from "lucide-react";
+import { ArrowLeft, BarChart3, BookOpen, CalendarDays, CreditCard, Gift, LifeBuoy, Mic2, Zap } from "lucide-react";
 import { cn, isTrialLikePlanType, workspacePlanDisplayName, workspaceUsageShowsSlashUnlimited } from "@/lib/utils";
+import { goBackOr } from "@/lib/url-page-state";
 import { loginUrlForReturnTo } from "@/lib/auth-redirect";
 import { DeleteAccountSection } from "@/components/DeleteAccountSection";
 
@@ -191,13 +192,19 @@ export default function PortalDashboard({ initialTab }: { initialTab: PortalTab 
   return (
     <div className="min-h-screen bg-background">
       <header className="w-full border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/75">
-        <div className="mx-auto max-w-6xl px-4 h-14 flex items-center justify-between">
-          <button onClick={() => setLocation("/workspace")} className="flex items-center gap-2 text-foreground">
+        <div className="mx-auto max-w-6xl px-4 h-14 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+          <button type="button" onClick={() => goBackOr("/workspace", setLocation)} className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground shrink-0">
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Back
+          </button>
+          <button onClick={() => setLocation("/workspace")} className="flex items-center gap-2 text-foreground min-w-0">
             <span className="w-7 h-7 rounded-lg bg-primary/10 text-primary flex items-center justify-center">
               <Zap className="w-3.5 h-3.5" strokeWidth={2.2} />
             </span>
             <span className="font-semibold text-base">Interpreter<span className="text-primary">AI</span></span>
           </button>
+          </div>
           <div className="text-xs text-muted-foreground">{me.email ?? me.username}</div>
         </div>
       </header>

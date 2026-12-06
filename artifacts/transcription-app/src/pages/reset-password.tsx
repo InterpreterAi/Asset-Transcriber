@@ -3,6 +3,7 @@ import { useLocation, useSearch } from "wouter";
 import { motion } from "framer-motion";
 import { Mic2, Lock, Eye, EyeOff, CheckCircle } from "lucide-react";
 import { Button, Input, Card } from "@/components/ui-components";
+import { goBackOr } from "@/lib/url-page-state";
 
 function readResetTokenFromLocation(searchFromRouter: string): string {
   const fromRouter = new URLSearchParams(searchFromRouter).get("token");
@@ -89,7 +90,7 @@ export default function ResetPassword() {
               <p className="text-sm text-slate-600 mb-5">
                 Your password has been changed successfully.
               </p>
-              <Button className="w-full h-11" onClick={() => setLocation("/login")}>
+              <Button className="w-full h-11" onClick={() => goBackOr("/login", setLocation)}>
                 Back to Login
               </Button>
             </div>
@@ -161,7 +162,7 @@ export default function ResetPassword() {
         </Card>
 
         <button
-          onClick={() => setLocation("/login")}
+          onClick={() => goBackOr("/login", setLocation)}
           className="flex items-center gap-1.5 mx-auto mt-5 text-sm text-slate-600 hover:text-slate-900 transition-colors"
         >
           Back to login

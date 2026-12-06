@@ -1218,6 +1218,29 @@ export default function Admin() {
 
   // ── View Session modal ─────────────────────────────────────────────────────
   const [viewingSessionId, setViewingSessionId]  = useState<number | null>(null);
+  const adminOverlayOpen = viewingSessionId != null || historyUser != null || editingUser != null;
+  const dismissAdminOverlay = useCallback(() => {
+    const state = window.history.state as { adminOverlay?: boolean } | null;
+    if (state?.adminOverlay) {
+      window.history.back();
+      return;
+    }
+    setViewingSessionId(null);
+    setHistoryUser(null);
+    setEditingUser(null);
+  }, []);
+  useEffect(() => {
+    if (!adminOverlayOpen) return;
+    const state = window.history.state as { adminOverlay?: boolean } | null;
+    if (!state?.adminOverlay) window.history.pushState({ adminOverlay: true }, "");
+    const onPop = () => {
+      setViewingSessionId(null);
+      setHistoryUser(null);
+      setEditingUser(null);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [adminOverlayOpen]);
   const [sessionDetail,    setSessionDetail]      = useState<SessionDetail | null>(null);
   const [viewLoading,      setViewLoading]        = useState(false);
   const [terminateLoading, setTerminateLoading]   = useState(false);
@@ -1286,7 +1309,7 @@ export default function Admin() {
       await fetch(`/api/admin/session/${sessionId}/terminate`, {
         method: "POST", credentials: "include",
       });
-      setViewingSessionId(null);
+      dismissAdminOverlay();
       void refetchStats();
       void queryClient.invalidateQueries({ queryKey: ["admin-active-sessions"] });
       void queryClient.invalidateQueries({ queryKey: ["admin-system-monitor"] });
@@ -1586,7 +1609,7 @@ export default function Admin() {
         return;
       }
       await queryClient.invalidateQueries({ queryKey: getAdminListUsersQueryKey() });
-      setEditingUser(null);
+      dismissAdminOverlay();
     } catch {
       setEditError("Network error — please try again");
     } finally {
@@ -1608,7 +1631,7 @@ export default function Admin() {
     if (!confirm(`Permanently delete "${editingUser.username}"? This cannot be undone.`)) return;
     await deleteMut.mutateAsync({ userId: editingUser.id });
     await queryClient.invalidateQueries({ queryKey: getAdminListUsersQueryKey() });
-    setEditingUser(null);
+    dismissAdminOverlay();
   }
 
   const startOfTodayMs = startOfAppDayMs();
@@ -1702,7 +1725,7 @@ export default function Admin() {
   return (
     <div
       className={cn(
-        "admin-surface h-full text-foreground flex overflow-hidden bg-background",
+        "admin-surface h-full min-h-0 w-full min-w-0 text-foreground flex overflow-hidden bg-background",
         adminDark && "dark workspace-demo-night workspace-hero-accent",
       )}
     >
@@ -1795,11 +1818,11 @@ export default function Admin() {
       </aside>
 
       {/* ── MAIN CONTENT ──────────────────────────────────────────────────── */}
-      <main className="flex-1 overflow-y-auto scroll-smooth">
-        <div className="max-w-6xl mx-auto p-4 lg:p-6 space-y-6">
+      <main className="flex-1 min-w-0 w-full overflow-auto scroll-smooth">
+        <div className="w-full min-w-0 max-w-[90rem] mx-auto p-4 lg:p-6 space-y-6">
 
           {/* Page title */}
-          <div className="pt-1 flex items-center gap-3">
+          <div className="pt-1 flex items-center gap-3 min-w-0">
             <button
               onClick={() => setSidebarOpen(s => !s)}
               className="md:hidden w-10 h-10 rounded-lg flex items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground transition-colors shrink-0"
@@ -1807,7 +1830,15 @@ export default function Admin() {
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div>
+            <button
+              type="button"
+              onClick={() => { setSidebarOpen(false); setLocation("/workspace"); }}
+              className="shrink-0 inline-flex items-center gap-1.5 h-9 px-2.5 rounded-lg border border-border text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+              <span>Workspace</span>
+            </button>
+            <div className="min-w-0">
               <h1 className="text-xl font-display font-semibold tracking-tight">{adminTabs.find(t => t.id === mainTab)?.label ?? "Admin"}</h1>
               <p className="text-muted-foreground text-sm">Monitor usage, manage users, and track costs.</p>
             </div>
@@ -1837,7 +1868,7 @@ export default function Admin() {
             {/* System Metrics */}
             <section>
               <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-3">System Metrics</h2>
-              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+              <div className="admin-fit-grid">
                 {[
                   {
                     label: "Total Users",
@@ -1870,7 +1901,7 @@ export default function Admin() {
             {/* SaaS Metrics */}
             <section>
               <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-3">SaaS Metrics</h2>
-              <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
+              <div className="admin-fit-grid">
                 {[
                   { label: "MRR Estimate",      value: `$${(stats?.mrrEstimate ?? 0).toFixed(0)}`,   sub: `${stats?.payingUsers ?? 0} paying users`,   color: "text-emerald-700 bg-emerald-100/80 dark:text-emerald-300 dark:bg-emerald-500/15", icon: <DollarSign className="w-4 h-4" /> },
                   { label: "Conversion Rate",   value: `${stats?.conversionRate ?? 0}%`,             sub: `${stats?.trialUsers ?? 0} still on trial`,  color: "text-blue-700 bg-blue-100/80 dark:text-blue-300 dark:bg-blue-500/15",      icon: <TrendingUp className="w-4 h-4" /> },
@@ -1894,7 +1925,7 @@ export default function Admin() {
               <p className="text-[11px] text-muted-foreground mb-3">
                 Default product: Soniox STT (${SONIOX_STT_COST_PER_MIN}/min) + Soniox native translation (~${SONIOX_NATIVE_TRANSLATION_COST_PER_MIN}/min). OpenAI / Hetzner only if leftover plans are still live.
               </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="admin-fit-grid admin-fit-grid-wide">
                 {[
                   {
                     label: "Soniox STT",
@@ -1929,7 +1960,7 @@ export default function Admin() {
                     <div className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 ${color}`}>
                       <DollarSign className="w-4 h-4" />
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">{label}</p>
                       <p className="text-lg font-bold font-display">{value}</p>
                       <p className="text-[10px] text-muted-foreground">{sub}</p>
@@ -1944,7 +1975,7 @@ export default function Admin() {
               <p className="text-[11px] text-muted-foreground mb-3">
                 Accounts and today&apos;s minutes by live engine. Trial / Basic / Professional default to Soniox.
               </p>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="admin-fit-grid admin-fit-grid-wide">
                 {([
                   {
                     key: "soniox",
@@ -2050,7 +2081,7 @@ export default function Admin() {
                   No active sessions right now.
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                <div className="admin-fit-grid admin-fit-grid-wide">
                   {sessions.map(s => (
                     <Card key={s.sessionId} className="p-4 border-none shadow-sm bg-card">
                       <div className="flex items-center gap-2 mb-2 flex-wrap">
@@ -4066,7 +4097,7 @@ export default function Admin() {
 
       {/* ── VIEW SESSION MODAL ───────────────────────────────────────────── */}
       {viewingSessionId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm" onClick={() => setViewingSessionId(null)}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-sm" onClick={dismissAdminOverlay}>
           <div className="bg-card rounded-2xl shadow-2xl w-full max-w-3xl max-h-[85vh] overflow-hidden flex flex-col" onClick={e => e.stopPropagation()}>
             {/* Modal header */}
             <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-0 justify-between p-4 sm:p-5 border-b border-border">
@@ -4109,7 +4140,7 @@ export default function Admin() {
                     <StopCircle className="w-3.5 h-3.5 mr-1.5" /> Terminate
                   </Button>
                 )}
-                <Button variant="ghost" size="sm" onClick={() => setViewingSessionId(null)} className="h-8 w-8 p-0">
+                <Button variant="ghost" size="sm" onClick={dismissAdminOverlay} className="h-8 w-8 p-0">
                   <X className="w-4 h-4" />
                 </Button>
               </div>
@@ -4273,7 +4304,7 @@ export default function Admin() {
 
       {/* ── SESSION HISTORY DRAWER ────────────────────────────────────────── */}
       {historyUser && (
-        <div className="fixed inset-0 z-40 flex" onClick={() => setHistoryUser(null)}>
+        <div className="fixed inset-0 z-40 flex" onClick={dismissAdminOverlay}>
           {/* Backdrop */}
           <div className="flex-1 bg-black/20 backdrop-blur-sm" />
           {/* Panel */}
@@ -4295,7 +4326,7 @@ export default function Admin() {
                     <Download className="w-3.5 h-3.5" /> Export CSV
                   </Button>
                 )}
-                <Button variant="ghost" size="sm" onClick={() => setHistoryUser(null)} className="h-8 w-8 p-0">
+                <Button variant="ghost" size="sm" onClick={dismissAdminOverlay} className="h-8 w-8 p-0">
                   <X className="w-4 h-4" />
                 </Button>
               </div>
@@ -4439,7 +4470,7 @@ export default function Admin() {
       {editingUser && (
         <div className="fixed inset-0 z-50 flex justify-end">
           {/* Backdrop */}
-          <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => setEditingUser(null)} />
+          <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={dismissAdminOverlay} />
 
           {/* Panel */}
           <div className="relative z-10 w-full sm:w-[440px] bg-card border-l border-border shadow-2xl flex flex-col overflow-hidden">
@@ -4455,7 +4486,7 @@ export default function Admin() {
                   {editingUser.email && <p className="text-xs text-muted-foreground truncate">{editingUser.email}</p>}
                 </div>
               </div>
-              <button onClick={() => setEditingUser(null)} className="w-10 h-10 rounded-lg flex items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground transition-colors shrink-0">
+              <button onClick={dismissAdminOverlay} className="w-10 h-10 rounded-lg flex items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground transition-colors shrink-0">
                 <X className="w-4 h-4" />
               </button>
             </div>

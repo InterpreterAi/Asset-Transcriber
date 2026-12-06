@@ -3,6 +3,7 @@ import { useLocation } from "wouter";
 import { motion } from "framer-motion";
 import { Mic2, Mail, ArrowLeft } from "lucide-react";
 import { Button, Input, Card } from "@/components/ui-components";
+import { goBackOr } from "@/lib/url-page-state";
 
 export default function ForgotPassword() {
   const [, setLocation] = useLocation();
@@ -94,7 +95,7 @@ export default function ForgotPassword() {
         </Card>
 
         <button
-          onClick={() => setLocation("/login")}
+          onClick={() => goBackOr("/login", setLocation)}
           className="flex items-center gap-1.5 mx-auto mt-5 text-sm text-slate-600 hover:text-slate-900 transition-colors"
         >
           <ArrowLeft className="w-3.5 h-3.5" />

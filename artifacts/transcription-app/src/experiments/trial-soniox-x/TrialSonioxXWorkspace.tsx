@@ -30,6 +30,7 @@ import { SessionPayBadge } from "@/components/session-pay-badge";
 import { useWorkspaceAccount } from "@/components/workspace-account";
 import { useAudioDevices } from "@/hooks/use-audio-devices";
 import { loginUrlForReturnTo } from "@/lib/auth-redirect";
+import { closeQueryPanel, useUrlEnumState } from "@/lib/url-page-state";
 import { forgetSessionPresence, presenceFields, rememberSessionPresence } from "@/lib/session-presence";
 import {
   cn,
@@ -98,7 +99,8 @@ function readSonioxInputMode(): "mic" | "tab" {
   }
   return "tab";
 }
-type WorkspacePanel = "profile" | "mic" | "glossary" | "support" | "referrals";
+const SONIOX_PANELS = ["profile", "mic", "glossary", "support", "referrals"] as const;
+type WorkspacePanel = (typeof SONIOX_PANELS)[number];
 /** Same as Chuck / chunk-v2 `use-transcription.ts`. */
 const INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000;
 const MAX_SESSION_MS = 3 * 60 * 60 * 1000;
@@ -487,7 +489,10 @@ export default function TrialSonioxXWorkspace() {
   const [readingReady, setReadingReady] = useState(false);
   const [readingError, setReadingError] = useState(false);
   const [layoutStacked, setLayoutStacked] = useState(() => readLayoutStackedPreferred());
-  const [activeTab, setActiveTab] = useState<WorkspacePanel>("mic");
+  const [activeTab, setActiveTab] = useUrlEnumState<WorkspacePanel>("panel", SONIOX_PANELS, "mic");
+  const closePanel = useCallback(() => {
+    closeQueryPanel("panel", () => setActiveTab("mic"));
+  }, [setActiveTab]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [showLeftPanel, setShowLeftPanel] = useState(false);
   const [notes, setNotes] = useState("");
@@ -1374,16 +1379,16 @@ export default function TrialSonioxXWorkspace() {
 
       {activeTab === "profile" && (
         <account.AccountPanel
-          onClose={() => setActiveTab("mic")}
+          onClose={closePanel}
           recording={recording}
         />
       )}
 
       {activeTab === "support" && (
-        <SupportPanel userEmail={user.email ?? null} onClose={() => setActiveTab("mic")} />
+        <SupportPanel userEmail={user.email ?? null} onClose={closePanel} />
       )}
       {activeTab === "glossary" && (
-        <GlossaryPanel onClose={() => setActiveTab("mic")} langA={langA} langB={langB} />
+        <GlossaryPanel onClose={closePanel} langA={langA} langB={langB} />
       )}
 
       <main className="flex-1 flex flex-col h-full min-h-0 overflow-hidden">

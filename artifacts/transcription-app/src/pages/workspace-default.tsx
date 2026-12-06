@@ -24,7 +24,7 @@ import {
 import { loginUrlForReturnTo } from "@/lib/auth-redirect";
 import { presenceFields } from "@/lib/session-presence";
 import { captureTabAudio, isFirefoxBrowser, isGetDisplayMediaCancel } from "@/lib/capture-tab-audio";
-import { useUrlEnumState } from "@/lib/url-page-state";
+import { closeQueryPanel, useUrlEnumState } from "@/lib/url-page-state";
 import { useSessionHeartbeat } from "@/hooks/use-session-heartbeat";
 import { AudioMeter } from "@/components/AudioMeter";
 import { FeedbackModal } from "@/components/FeedbackModal";
@@ -385,6 +385,9 @@ export default function WorkspaceDefault() {
   const WORKSPACE_PANELS = ["mic", "profile", "lang", "glossary", "support", "referrals"] as const;
   type WorkspacePanel = (typeof WORKSPACE_PANELS)[number];
   const [activeTab, setActiveTab] = useUrlEnumState<WorkspacePanel>("panel", WORKSPACE_PANELS, "mic");
+  const closePanel = useCallback(() => {
+    closeQueryPanel("panel", () => setActiveTab("mic"));
+  }, [setActiveTab]);
   const [referralsData, setReferralsData] = useState<{
     referralLink: string;
     successfulReferrals: number;
@@ -1356,7 +1359,7 @@ export default function WorkspaceDefault() {
               <span className="text-[10px] text-muted-foreground">Security & close account</span>
             </div>
             <button
-              onClick={() => setActiveTab("mic")}
+              onClick={closePanel}
               className="w-7 h-7 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
             >
               <X className="w-4 h-4" />
@@ -1853,13 +1856,13 @@ export default function WorkspaceDefault() {
       {activeTab === "support" && (
         <SupportPanel
           userEmail={user.email ?? null}
-          onClose={() => setActiveTab("mic")}
+          onClose={closePanel}
         />
       )}
 
       {/* GLOSSARY PANEL */}
       {activeTab === "glossary" && (
-        <GlossaryPanel onClose={() => setActiveTab("mic")} langA={langA} langB={langB} />
+        <GlossaryPanel onClose={closePanel} langA={langA} langB={langB} />
       )}
 
       {activeTab === "referrals" && (
@@ -1867,7 +1870,7 @@ export default function WorkspaceDefault() {
           <div className="h-[52px] border-b border-border flex items-center justify-between px-4 shrink-0">
             <span className="font-semibold text-sm">Referrals</span>
             <button
-              onClick={() => setActiveTab("mic")}
+              onClick={closePanel}
               className="w-7 h-7 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
             >
               <X className="w-4 h-4" />

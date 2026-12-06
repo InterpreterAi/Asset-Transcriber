@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { motion } from "framer-motion";
-import { Link } from "wouter";
+import { useLocation } from "wouter";
+import { goBackOr } from "@/lib/url-page-state";
 import { MarketingPageShell } from "./MarketingPageShell";
 import { CinematicWorkspace } from "@/components/cinematic-v2/workspace/CinematicWorkspace";
 import { marketingFade } from "./marketing-motion";
@@ -13,6 +14,8 @@ type Props = {
 
 /** Login / signup — live workspace preview shares global autoplay with the landing page. */
 export function MarketingAuthLayout({ children, title, subtitle }: Props) {
+  const [, setLocation] = useLocation();
+  const backHome = () => goBackOr("/", setLocation);
   return (
     <MarketingPageShell premiumNav dark>
       <div className="min-h-[calc(100vh-4rem)] grid lg:grid-cols-2 gap-0">
@@ -24,9 +27,9 @@ export function MarketingAuthLayout({ children, title, subtitle }: Props) {
             aria-hidden
           />
           <motion.div {...marketingFade(0)}>
-            <Link href="/" className="text-sm text-slate-400 hover:text-white transition-colors mb-6 inline-block">
+            <button type="button" onClick={backHome} className="text-sm text-slate-400 hover:text-white transition-colors mb-6 inline-block text-left">
               ← Back to home
-            </Link>
+            </button>
             <h1 className="text-2xl font-semibold text-white tracking-tight max-w-md">{title}</h1>
             {subtitle && <p className="mt-3 text-slate-400 leading-relaxed max-w-md text-sm">{subtitle}</p>}
           </motion.div>
@@ -42,6 +45,13 @@ export function MarketingAuthLayout({ children, title, subtitle }: Props) {
             transition={{ duration: 0.55 }}
             className="w-full max-w-[400px]"
           >
+            <button
+              type="button"
+              onClick={backHome}
+              className="lg:hidden mb-4 text-sm text-slate-500 hover:text-slate-800 transition-colors"
+            >
+              ← Back to home
+            </button>
             {children}
           </motion.div>
         </div>

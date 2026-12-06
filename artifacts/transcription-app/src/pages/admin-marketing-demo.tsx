@@ -19,10 +19,12 @@ import {
   TriangleAlert,
   X,
   Zap,
+  ArrowLeft,
 } from "lucide-react";
 import { useTranscription } from "@/hooks/use-transcription";
 import { GlossaryPanel } from "@/components/GlossaryPanel";
 import { loginUrlForReturnTo } from "@/lib/auth-redirect";
+import { goBackOr } from "@/lib/url-page-state";
 import { captureTabAudio, isFirefoxBrowser, isGetDisplayMediaCancel } from "@/lib/capture-tab-audio";
 import { workspaceLanguageOptions } from "@/lib/workspace-languages";
 import { cn, formatMinutes } from "@/lib/utils";
@@ -455,6 +457,19 @@ export default function AdminMarketingDemo() {
           )}
         >
           <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => goBackOr("/admin", setLocation)}
+              className={cn(
+                "h-7 px-1.5 rounded-md border inline-flex items-center gap-1 text-[10px] font-semibold shrink-0",
+                dark
+                  ? "border-white/10 text-slate-300 hover:text-white"
+                  : "border-slate-200 text-slate-600 hover:text-slate-900",
+              )}
+            >
+              <ArrowLeft className="w-3 h-3" />
+              Admin
+            </button>
             <div
               className={cn(
                 "w-7 h-7 rounded-lg flex items-center justify-center shrink-0",

@@ -577,6 +577,23 @@
   color-scheme: dark;
 }
 
+/* Overview cards follow the content width at any browser zoom, instead of
+   locking to a viewport column count that overflows around 80%. */
+.admin-fit-grid {
+  display: grid;
+  gap: 0.75rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.5rem), 1fr));
+}
+.admin-fit-grid-wide {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+}
+.admin-fit-grid > * {
+  min-width: 0;
+}
+.admin-fit-grid p {
+  overflow-wrap: anywhere;
+}
+
 /* Shared dark night (workspace + admin) — matches /admin/demo-marketing wash. */
 .workspace-demo-night.dark,
 .dark .workspace-demo-night {
