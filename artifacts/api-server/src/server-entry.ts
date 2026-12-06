@@ -215,6 +215,12 @@ async function migrateSchemaOnce() {
         `ALTER TABLE users ADD COLUMN IF NOT EXISTS promo_offer_sent_at TIMESTAMP`,
       );
       await run(
+        `ALTER TABLE users ADD COLUMN IF NOT EXISTS starter_engine_trial_bonus_applied_at TIMESTAMP`,
+      );
+      await run(
+        `ALTER TABLE users ADD COLUMN IF NOT EXISTS starter_engine_trial_bonus_email_sent_at TIMESTAMP`,
+      );
+      await run(
         `ALTER TABLE users ADD COLUMN IF NOT EXISTS subscription_canceled_email_sent_at TIMESTAMP`,
       );
       await run(

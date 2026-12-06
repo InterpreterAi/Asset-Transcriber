@@ -932,6 +932,75 @@ function buildPromoOfferMail(opts: { userId: number; to: string }): {
   };
 }
 
+// ── Starter engine + 2 trial days (active and ended trials; not paid) ────────
+
+export const STARTER_ENGINE_TRIAL_BONUS_EMAIL_SUBJECT =
+  "Your trial just got 2 extra days — and a faster live engine";
+
+const STARTER_ENGINE_TRIAL_BONUS_PLAIN_TEXT = `Hi,
+
+Your InterpreterAI trial is still open, and we added 2 extra days to it so you can try what we just shipped. If your trial had already ended, those 2 days start today.
+
+The live engine for transcription and translation is stronger now. It runs in real time, and it supports 62 languages.
+
+We also launched Starter at $35 a month: 3 hours a day, 90 hours a month, with the same real-time transcription and translation. Basic stays $59 a month (5 hours a day). Professional stays $99 a month with unlimited hours.
+
+In the workspace, the $ next to your session is your own rate. Set it once and you will see what that call is worth in time and dollars. That number is yours. It is not a charge from us.
+
+Open the workspace and use the extra days on a real call:
+https://app.interpreterai.org/workspace
+
+— InterpreterAI`;
+
+function buildStarterEngineTrialBonusMail(opts: { userId: number; to: string }): {
+  subject: string;
+  html: string;
+  text: string;
+} {
+  const base = appBaseUrl();
+  const ws = workspaceUrl();
+  const html = renderInterpreterAiEmail({
+    appBaseUrl: base,
+    recipientUserId: opts.userId,
+    heading: "2 extra trial days, and a faster live engine",
+    bodyHtml: [
+      emailStandardGreeting(opts.to, null),
+      emailParagraph(
+        "Your InterpreterAI trial is still open, and we added 2 extra days to it so you can try what we just shipped. If your trial had already ended, those 2 days start today.",
+      ),
+      emailParagraph(
+        "The live engine for transcription and translation is stronger now. It runs in real time, and it supports 62 languages.",
+      ),
+      emailParagraph(
+        "We also launched Starter at $35 a month: 3 hours a day, 90 hours a month, with the same real-time transcription and translation. Basic stays $59 a month (5 hours a day). Professional stays $99 a month with unlimited hours.",
+      ),
+      emailParagraph(
+        "In the workspace, the $ next to your session is your own rate. Set it once and you will see what that call is worth in time and dollars. That number is yours. It is not a charge from us.",
+      ),
+      emailParagraph("Open the workspace and use the extra days on a real call."),
+      emailParagraph("— InterpreterAI"),
+    ].join(""),
+    primaryButton: { href: ws, label: "Open workspace" },
+  });
+  return {
+    subject: STARTER_ENGINE_TRIAL_BONUS_EMAIL_SUBJECT,
+    html,
+    text: STARTER_ENGINE_TRIAL_BONUS_PLAIN_TEXT,
+  };
+}
+
+/** One-time broadcast: Starter engine + 2 trial days (script sets DB flag after success). */
+export async function sendStarterEngineTrialBonusEmailWithResult(
+  to: string,
+  opts: { userId: number },
+): Promise<SendEmailResult> {
+  if (!isResendConfigured()) {
+    return { ok: false, exceptionMessage: "RESEND_API_KEY not configured" };
+  }
+  const { subject, html, text } = buildStarterEngineTrialBonusMail({ ...opts, to });
+  return sendEmailWithResult({ from: RESEND_FROM_ONBOARDING, to, subject, html, text });
+}
+
 /** One-time broadcast: promo offer (script sets DB flag after success). */
 export async function sendPromoOfferEmailWithResult(
   to: string,

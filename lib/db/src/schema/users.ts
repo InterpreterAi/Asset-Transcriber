@@ -27,6 +27,10 @@ export const usersTable = pgTable("users", {
   glossaryFeatureAnnouncementEmailSentAt: timestamp("glossary_feature_announcement_email_sent_at"),
   /** One-time product email: limited-time promo offer broadcast (manual script; idempotent per user). */
   promoOfferSentAt: timestamp("promo_offer_sent_at"),
+  /** Set when the 2-day Starter-engine trial extension was written. Stops a retry from adding 4 days. */
+  starterEngineTrialBonusAppliedAt: timestamp("starter_engine_trial_bonus_applied_at"),
+  /** Set after the Starter-engine announcement email was accepted by Resend. */
+  starterEngineTrialBonusEmailSentAt: timestamp("starter_engine_trial_bonus_email_sent_at"),
   /** When false, skip trial reminder campaign emails (unsubscribe). Other transactional mail unchanged. */
   emailRemindersEnabled: boolean("email_reminders_enabled").notNull().default(true),
   /** Legacy: rows with true and unverified email once blocked login; new email signups are verified at creation. */
