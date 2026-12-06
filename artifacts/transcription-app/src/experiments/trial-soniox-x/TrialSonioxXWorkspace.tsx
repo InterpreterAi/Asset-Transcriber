@@ -66,6 +66,10 @@ import {
 } from "./script-reading";
 import { applyFaithfulMeaningFixes } from "./meaning-locks";
 import { langDir, attachNonFinalRows, rowsFromSonioxTokens, snapshotLinesFromSonioxXRows, stripeClassesForRows, type SonioxXRow } from "./rows-from-tokens";
+import {
+  flushAdminSessionTranscriptDownload,
+  stageAdminSessionTranscript,
+} from "@/lib/admin-session-transcript-download";
 import { BidiText } from "./BidiText";
 import { buildStableDialectContext } from "./stable-dialect-context";
 import {
@@ -794,6 +798,20 @@ export default function TrialSonioxXWorkspace() {
     // leave the transcript on screen. Manual Stop always wipes (privacy).
     const keepTranscript = reason !== "manual" && isAdminRef.current;
     const hadLiveWork = sessionIdRef.current != null;
+    if (isAdminRef.current) {
+      const { transcriptLines, translationLines } = snapshotLinesFromSonioxXRows(rowsRef.current);
+      stageAdminSessionTranscript({
+        sessionId: sessionIdRef.current,
+        langA: langARef.current,
+        langB: langBRef.current,
+        lines: transcriptLines.map((original, index) => ({
+          original,
+          translation: translationLines[index] ?? "",
+          speaker: rowsRef.current[index]?.speaker,
+        })),
+      });
+      if (reason === "manual") flushAdminSessionTranscriptDownload();
+    }
     clearSessionAutoStopTimers();
 
     // Same turn: drop the socket and the tab-audio tracks. Do not wait for
@@ -1000,6 +1018,7 @@ export default function TrialSonioxXWorkspace() {
   }, [liveSessionId]);
 
   const startLive = useCallback(async (providedStream?: MediaStream, shareEpoch?: number) => {
+    if (isAdminRef.current) flushAdminSessionTranscriptDownload();
     const shareStale = () => shareEpoch != null && tabShareEpochRef.current !== shareEpoch;
     if (shareStale()) {
       providedStream?.getTracks().forEach((t) => t.stop());
@@ -1177,6 +1196,7 @@ export default function TrialSonioxXWorkspace() {
       return;
     }
     if (user && sonioxXDailyCapExhausted(user)) return;
+    if (isAdminRef.current) flushAdminSessionTranscriptDownload();
     if (inputMode === "tab") {
       void handleStartTabAudio();
       return;

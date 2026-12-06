@@ -23,6 +23,7 @@ import {
 } from "@/experiments/basic-morsy-urgent/translationStackMode";
 import { loginUrlForReturnTo } from "@/lib/auth-redirect";
 import { presenceFields } from "@/lib/session-presence";
+import { flushAdminSessionTranscriptDownload } from "@/lib/admin-session-transcript-download";
 import { captureTabAudio, isFirefoxBrowser, isGetDisplayMediaCancel } from "@/lib/capture-tab-audio";
 import { closeQueryPanel, useUrlEnumState } from "@/lib/url-page-state";
 import { useSessionHeartbeat } from "@/hooks/use-session-heartbeat";
@@ -1066,10 +1067,12 @@ export default function WorkspaceDefault() {
       setTimeout(() => setClearedForPrivacy(false), 4000);
     } else if (inputMode === "tab") {
       setClearedForPrivacy(false);
+      if (user?.isAdmin) flushAdminSessionTranscriptDownload();
       void handleStartTabAudio();
     } else {
       setClearedForPrivacy(false);
       tabTitleRef.current = null;
+      if (user?.isAdmin) flushAdminSessionTranscriptDownload();
       transcription.start(selectedDeviceId);
     }
   };

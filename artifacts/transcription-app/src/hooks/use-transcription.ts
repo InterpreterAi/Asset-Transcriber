@@ -25,6 +25,10 @@ import {
 import { readTerminologyMode } from "@/lib/terminology-mode-storage";
 import { forgetSessionPresence, presenceFields, rememberSessionPresence } from "@/lib/session-presence";
 import {
+  flushAdminSessionTranscriptDownload,
+  stageAdminSessionTranscript,
+} from "@/lib/admin-session-transcript-download";
+import {
   logSttPipelineReportConsole,
   recordSttSegmentClose,
   recordSttWsFrame,
@@ -8216,7 +8220,7 @@ export function useTranscription(isAdmin = false, options?: UseTranscriptionOpti
     resetSpeakerMap();
   }, [stopTranslationInterval, flushFinalTextRenderQueue, cancelOpenAiLiveDebounce, clearCanonRowTranslationTimers]);
 
-  const stop = useCallback(async () => {
+  const stop = useCallback(async (opts?: { gesture?: boolean }) => {
     cancelOpenAiLiveDebounce();
     flushFinalTextRenderQueue();
     if (!isRecRef.current) return;
@@ -8278,6 +8282,32 @@ export function useTranscription(isAdmin = false, options?: UseTranscriptionOpti
       wsRef.current = null;
     }
     pcmBacklogRef.current = [];
+
+    // Admin only. Copy the text, then start the file download in this same
+    // click, before the first await, so Stop does not wait on it.
+    if (isAdminRef.current) {
+      const snap =
+        canonWsSnapshotFromEngineRef.current && canonWsIsolationEngineRef.current
+          ? canonWsIsolationEngineRef.current.getWorkspaceSnapshotBuffers()
+          : null;
+      const transcriptLines = snap?.transcriptLines ?? [...transcriptBufRef.current];
+      const translationLines = snap?.translationLines ?? [...translationBufRef.current];
+      const count = Math.max(transcriptLines.length, translationLines.length);
+      const lines: { original: string; translation: string }[] = [];
+      for (let i = 0; i < count; i++) {
+        lines.push({
+          original: transcriptLines[i] ?? "",
+          translation: translationLines[i] ?? "",
+        });
+      }
+      stageAdminSessionTranscript({
+        sessionId: sessionIdRef.current,
+        langA: langPairRef.current.a,
+        langB: langPairRef.current.b,
+        lines,
+      });
+      if (opts?.gesture !== false) flushAdminSessionTranscriptDownload();
+    }
 
     if (audioCtxRef.current) {
       await audioCtxRef.current.close();
@@ -8361,7 +8391,7 @@ export function useTranscription(isAdmin = false, options?: UseTranscriptionOpti
       if (dailyLimitAutoStopRef.current) return;
       dailyLimitAutoStopRef.current = true;
       setError(msg);
-      void stop();
+      void stop({ gesture: false });
     };
   }, [stop]);
 
@@ -8458,10 +8488,10 @@ export function useTranscription(isAdmin = false, options?: UseTranscriptionOpti
               : null;
       if (errText || msg.error_type || msg.error_code != null || msg.code != null) {
         setError(sonioxWebSocketErrorForUser(msg));
-        void stop();
+        void stop({ gesture: false });
         return;
       }
-      if (msg.finished) { void stop(); return; }
+      if (msg.finished) { void stop({ gesture: false }); return; }
 
       const tokens = msg.tokens ?? [];
       if (tokens.length === 0) return;
@@ -9670,12 +9700,12 @@ export function useTranscription(isAdmin = false, options?: UseTranscriptionOpti
       }
     };
 
-    ws.onerror = () => { setError("WebSocket error"); void stop(); };
+    ws.onerror = () => { setError("WebSocket error"); void stop({ gesture: false }); };
 
     ws.onclose = (e) => {
       if (isRecRef.current && e.code !== 1000) {
         setError(`Connection closed (${e.code})`);
-        void stop();
+        void stop({ gesture: false });
       }
     };
 
@@ -9702,6 +9732,7 @@ export function useTranscription(isAdmin = false, options?: UseTranscriptionOpti
   // Pass providedStream to skip getUserMedia (e.g. for tab audio captured via
   // getDisplayMedia in the UI layer). All audio processing is identical.
   const start = useCallback(async (deviceId: string, providedStream?: MediaStream) => {
+    if (isAdminRef.current) flushAdminSessionTranscriptDownload();
     if (startInFlightRef.current) return;
     startInFlightRef.current = true;
     setStartBusy(true);
@@ -9955,7 +9986,7 @@ export function useTranscription(isAdmin = false, options?: UseTranscriptionOpti
         inactivityTimerRef.current = setTimeout(() => {
           inactivityTimerRef.current = null;
           setError("Session stopped due to inactivity.");
-          void stop();
+          void stop({ gesture: false });
           // Clear columns for regular users only on inactivity auto-stop.
           // Admin keeps their transcript until they manually press Clear.
           if (!isAdminRef.current) doClear();
@@ -9976,7 +10007,7 @@ export function useTranscription(isAdmin = false, options?: UseTranscriptionOpti
       maxSessionTimerRef.current = setTimeout(() => {
         maxSessionTimerRef.current = null;
         setError("Session time limit reached (3 hours). Please start a new session.");
-        void stop();
+        void stop({ gesture: false });
         if (!isAdminRef.current) doClear();
       }, MAX_SESSION_MS);
 
@@ -10037,7 +10068,7 @@ export function useTranscription(isAdmin = false, options?: UseTranscriptionOpti
         sessionIdRef.current = null;
         setSessionId(null);
       }
-      void stop();
+      void stop({ gesture: false });
     } finally {
       startInFlightRef.current = false;
       setStartBusy(false);
