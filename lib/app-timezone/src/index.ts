@@ -56,6 +56,13 @@ export function startOfAppDayFromIsoDate(isoDate: string): Date | null {
   return dt.startOf("day").toUTC().toJSDate();
 }
 
+/** First instant after the app-calendar day `YYYY-MM-DD`. Exclusive end for that day. */
+export function startOfAppDayAfterIsoDate(isoDate: string): Date | null {
+  const dt = DateTime.fromISO(isoDate.trim(), { zone: APP_TIME_ZONE });
+  if (!dt.isValid) return null;
+  return dt.startOf("day").plus({ days: 1 }).toUTC().toJSDate();
+}
+
 /** First instant of the calendar day `daysAgo` days before the app-calendar day of `ref`. */
 export function startOfAppDayMinusDays(ref: Date, daysAgo: number): Date {
   return DateTime.fromJSDate(ref)

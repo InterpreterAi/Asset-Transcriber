@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
 import { ApiError, getGetMeQueryKey, useGetMe } from "@workspace/api-client-react";
 import { ArrowLeft, BarChart3, BookOpen, CalendarDays, CreditCard, Gift, LifeBuoy, Mic2, Zap } from "lucide-react";
@@ -8,17 +8,31 @@ import { loginUrlForReturnTo } from "@/lib/auth-redirect";
 import { DeleteAccountSection } from "@/components/DeleteAccountSection";
 
 type PortalTab = "usage" | "billing" | "account";
-type Period = "day" | "week" | "month" | "custom";
+type Period = "day" | "yesterday" | "week" | "month" | "custom";
+type PayUnit = "minute" | "hour";
 
 type SessionRow = {
   id: number;
   startedAt: string;
   durationSeconds: number | null;
+  billableSeconds?: number | null;
   langPair: string | null;
 };
 
+type UsageBucket = { seconds: number; sessions: number };
+
+type PayRate = { currency: string; amount: number; unit: PayUnit };
+
 type SessionsPayload = {
   sessions: SessionRow[];
+  pay?: PayRate | null;
+  buckets?: {
+    day: UsageBucket;
+    yesterday: UsageBucket;
+    week: UsageBucket;
+    month: UsageBucket;
+    custom: UsageBucket | null;
+  };
 };
 
 type BillingOverview = {
@@ -77,11 +91,36 @@ function formatDurationSeconds(seconds: number | null): string {
   return m > 0 ? `${h}h ${m}m` : `${h}h`;
 }
 
-function toIsoDateForInput(d: Date): string {
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, "0");
-  const dd = String(d.getDate()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
+function appTodayIso(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
+function sessionSeconds(row: SessionRow): number {
+  const billable = Number(row.billableSeconds);
+  if (Number.isFinite(billable) && billable >= 0) return billable;
+  return Math.max(0, Number(row.durationSeconds) || 0);
+}
+
+function earningsForSeconds(seconds: number, rate: PayRate): number {
+  const minutes = Math.max(0, seconds) / 60;
+  return rate.unit === "minute" ? minutes * rate.amount : (minutes / 60) * rate.amount;
+}
+
+function formatUserMoney(amount: number, currency: string): string {
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: "currency",
+      currency,
+      maximumFractionDigits: 2,
+    }).format(amount);
+  } catch {
+    return `${currency} ${amount.toFixed(2)}`;
+  }
 }
 
 export default function PortalDashboard({ initialTab }: { initialTab: PortalTab }) {
@@ -93,20 +132,13 @@ export default function PortalDashboard({ initialTab }: { initialTab: PortalTab 
   const [overviewLoading, setOverviewLoading] = useState(true);
   const [period, setPeriod] = useState<Period>("day");
   const [sessions, setSessions] = useState<SessionRow[]>([]);
+  const [usagePay, setUsagePay] = useState<PayRate | null>(null);
+  const [usageBuckets, setUsageBuckets] = useState<SessionsPayload["buckets"] | null>(null);
   const [sessionsLoading, setSessionsLoading] = useState(false);
-  const [customFrom, setCustomFrom] = useState(() => toIsoDateForInput(new Date()));
-  const [customTo, setCustomTo] = useState(() => toIsoDateForInput(new Date()));
+  const [customFrom, setCustomFrom] = useState(appTodayIso);
+  const [customTo, setCustomTo] = useState(appTodayIso);
   const [billingPortalLoading, setBillingPortalLoading] = useState(false);
   const [billingPortalError, setBillingPortalError] = useState<string | null>(null);
-
-  const trialHistoryBaseline = useMemo(() => {
-    const k = "workspace_trial_usage_baseline_v1";
-    const existing = window.localStorage.getItem(k);
-    if (existing && Number.isFinite(new Date(existing).getTime())) return new Date(existing);
-    const nowIso = new Date().toISOString();
-    window.localStorage.setItem(k, nowIso);
-    return new Date(nowIso);
-  }, []);
 
   useEffect(() => {
     if (!meFetched || meLoading) return;
@@ -131,22 +163,38 @@ export default function PortalDashboard({ initialTab }: { initialTab: PortalTab 
 
   useEffect(() => {
     if (!me) return;
-    const mapPeriod = period === "day" ? "today" : period === "week" ? "week" : period === "month" ? "month" : "custom";
+    const mapPeriod =
+      period === "day" ? "today" : period === "yesterday" ? "yesterday" : period === "week" ? "week" : period === "month" ? "month" : "custom";
     const params = new URLSearchParams();
     params.set("limit", "200");
     params.set("period", mapPeriod);
-    if (period === "custom") {
-      params.set("from", new Date(`${customFrom}T00:00:00`).toISOString());
-      params.set("to", new Date(`${customTo}T23:59:59.999`).toISOString());
-    }
+    if (customFrom) params.set("from", customFrom);
+    if (customTo) params.set("to", customTo);
     setSessionsLoading(true);
     void fetch(`/api/transcription/sessions?${params.toString()}`, { credentials: "include" })
       .then(async (r) => {
         if (!r.ok) throw new Error("sessions_failed");
         return (await r.json()) as SessionsPayload;
       })
-      .then((d) => setSessions(d.sessions ?? []))
-      .catch(() => setSessions([]))
+      .then((d) => {
+        setSessions(d.sessions ?? []);
+        setUsageBuckets(d.buckets ?? null);
+        const pay = d.pay;
+        setUsagePay(
+          pay &&
+            typeof pay.amount === "number" &&
+            pay.amount > 0 &&
+            /^[A-Z]{3}$/.test(pay.currency) &&
+            (pay.unit === "minute" || pay.unit === "hour")
+            ? pay
+            : null,
+        );
+      })
+      .catch(() => {
+        setSessions([]);
+        setUsageBuckets(null);
+        setUsagePay(null);
+      })
       .finally(() => setSessionsLoading(false));
   }, [period, customFrom, customTo, me]);
 
@@ -182,12 +230,11 @@ export default function PortalDashboard({ initialTab }: { initialTab: PortalTab 
   const safePercent = limitMinutes > 0 ? Math.min(100, Math.max(0, (usedMinutes / limitMinutes) * 100)) : 0;
   const renewalRaw = overview?.user.subscriptionPeriodEndsAt ?? null;
 
-  const filteredSessions = (sessions ?? []).filter((s) => {
-    // A custom range is an explicit request for a specific window (incl. old
-    // sessions), so never clip it by the trial "history starts now" baseline.
-    if (!trialLike || period === "custom") return true;
-    return new Date(s.startedAt).getTime() >= trialHistoryBaseline.getTime();
-  });
+  const historySessions = sessions ?? [];
+  const selectedBucket = usageBuckets?.[period] ?? null;
+  const selectedSeconds = selectedBucket?.seconds ?? historySessions.reduce((sum, row) => sum + sessionSeconds(row), 0);
+  const selectedCount = selectedBucket?.sessions ?? historySessions.length;
+  const selectedEarnings = usagePay ? earningsForSeconds(selectedSeconds, usagePay) : null;
 
   return (
     <div className="min-h-screen bg-background">
@@ -265,7 +312,12 @@ export default function PortalDashboard({ initialTab }: { initialTab: PortalTab 
                 <div>
                   <p className="text-xs uppercase tracking-wide text-muted-foreground">{workspacePlanDisplayName(userPlanType)}</p>
                   <p className="text-3xl font-semibold">
-                    {Math.floor(usedMinutes / 60) > 0 ? `${Math.floor(usedMinutes / 60)}h ${Math.round(usedMinutes % 60)}m` : `${Math.round(usedMinutes)}m`}
+                    {formatDurationSeconds(usedMinutes * 60)}
+                    {usagePay && (
+                      <span className="text-blue-600 dark:text-blue-400">
+                        {" "}· {formatUserMoney(earningsForSeconds(usedMinutes * 60, usagePay), usagePay.currency)}
+                      </span>
+                    )}
                     <span className="text-base text-muted-foreground font-normal ml-1">
                       {showUnlimitedCap ? "of unlimited used" : `of ${Math.max(1, Math.floor(limitMinutes / 60))}h used`}
                     </span>
@@ -290,27 +342,49 @@ export default function PortalDashboard({ initialTab }: { initialTab: PortalTab 
             </div>
 
             <div className="rounded-2xl border border-border p-5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="text-lg font-medium">History</h2>
-                <div className="flex items-center gap-2">
-                  {([
-                    { k: "day", l: "Day" },
-                    { k: "week", l: "Week" },
-                    { k: "month", l: "Month" },
-                    { k: "custom", l: "Custom" },
-                  ] as const).map((p) => (
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-medium">History</h2>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Day, yesterday, and month follow America/New_York. Week is the last 7 days.
+                    {usagePay
+                      ? ` Your rate is ${formatUserMoney(usagePay.amount, usagePay.currency)}/${usagePay.unit === "hour" ? "hr" : "min"}. That amount is yours, not a charge from us.`
+                      : " Set your rate with the $ in the workspace to see what that time is worth."}
+                  </p>
+                </div>
+              </div>
+              <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                {([
+                  { k: "day", l: "Day" },
+                  { k: "yesterday", l: "Yesterday" },
+                  { k: "week", l: "Week" },
+                  { k: "month", l: "Month" },
+                  { k: "custom", l: "Custom" },
+                ] as const).map((p) => {
+                  const bucket = usageBuckets?.[p.k] ?? null;
+                  const earned = usagePay && bucket ? earningsForSeconds(bucket.seconds, usagePay) : null;
+                  return (
                     <button
                       key={p.k}
+                      type="button"
                       onClick={() => setPeriod(p.k)}
                       className={cn(
-                        "h-8 px-3 rounded-lg text-xs border",
-                        period === p.k ? "bg-primary text-primary-foreground border-primary" : "border-border text-muted-foreground",
+                        "rounded-xl border p-3 text-left",
+                        period === p.k ? "border-primary bg-primary/5" : "border-border hover:bg-muted/40",
                       )}
                     >
-                      {p.l}
+                      <p className="text-xs text-muted-foreground">{p.l}</p>
+                      <p className="text-lg font-semibold tabular-nums mt-1">
+                        {bucket ? formatDurationSeconds(bucket.seconds) : "—"}
+                      </p>
+                      {earned != null && (
+                        <p className="text-sm font-semibold text-blue-600 dark:text-blue-400 tabular-nums">
+                          {formatUserMoney(earned, usagePay!.currency)}
+                        </p>
+                      )}
                     </button>
-                  ))}
-                </div>
+                  );
+                })}
               </div>
               {period === "custom" && (
                 <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -319,58 +393,61 @@ export default function PortalDashboard({ initialTab }: { initialTab: PortalTab 
                   <input type="date" value={customTo} onChange={(e) => setCustomTo(e.target.value)} className="h-9 px-3 rounded-lg border border-border text-sm bg-background" />
                 </div>
               )}
-              {!sessionsLoading && filteredSessions.length > 0 && (
+              {!sessionsLoading && selectedCount > 0 && (
                 <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 gap-3">
                   <div className="rounded-xl border border-border p-3">
                     <p className="text-xs text-muted-foreground">Sessions</p>
-                    <p className="text-lg font-semibold">{filteredSessions.length}</p>
+                    <p className="text-lg font-semibold">{selectedCount}</p>
                   </div>
                   <div className="rounded-xl border border-border p-3">
                     <p className="text-xs text-muted-foreground">Total time</p>
-                    <p className="text-lg font-semibold">
-                      {formatDurationSeconds(filteredSessions.reduce((sum, s) => sum + (s.durationSeconds ?? 0), 0))}
+                    <p className="text-lg font-semibold tabular-nums">
+                      {formatDurationSeconds(selectedSeconds)}
+                      {selectedEarnings != null && usagePay && (
+                        <span className="text-blue-600 dark:text-blue-400">
+                          {" "}· {formatUserMoney(selectedEarnings, usagePay.currency)}
+                        </span>
+                      )}
                     </p>
                   </div>
                   <div className="rounded-xl border border-border p-3">
                     <p className="text-xs text-muted-foreground">Avg / session</p>
                     <p className="text-lg font-semibold">
-                      {formatDurationSeconds(
-                        Math.round(
-                          filteredSessions.reduce((sum, s) => sum + (s.durationSeconds ?? 0), 0) /
-                            filteredSessions.length,
-                        ),
-                      )}
+                      {formatDurationSeconds(selectedCount > 0 ? Math.round(selectedSeconds / selectedCount) : 0)}
                     </p>
                   </div>
                 </div>
               )}
-              <div className="mt-4 border border-border rounded-xl overflow-hidden">
-                <div className="grid grid-cols-4 text-xs font-medium bg-muted/40 px-4 py-2">
+              <div className="mt-4 border border-border rounded-xl overflow-x-auto">
+                <div className={cn("grid text-xs font-medium bg-muted/40 px-4 py-2 min-w-[640px]", usagePay ? "grid-cols-5" : "grid-cols-4")}>
                   <span>Languages</span>
                   <span>Date</span>
                   <span>Time</span>
                   <span className="text-right">Duration</span>
+                  {usagePay && <span className="text-right">Earned</span>}
                 </div>
                 {sessionsLoading ? (
                   <div className="px-4 py-6 text-sm text-muted-foreground">Loading history...</div>
-                ) : filteredSessions.length === 0 ? (
-                  <div className="px-4 py-6 text-sm text-muted-foreground">
-                    {trialLike && period !== "custom"
-                      ? "New trial history starts now."
-                      : "No session history for this range."}
-                  </div>
+                ) : historySessions.length === 0 ? (
+                  <div className="px-4 py-6 text-sm text-muted-foreground">No session history for this range.</div>
                 ) : (
-                  filteredSessions.map((s) => {
+                  historySessions.map((s) => {
                     const d = new Date(s.startedAt);
                     const parts = s.langPair ? s.langPair.split("→") : [];
                     const langLabel =
                       parts.length === 2 ? `${parts[0]!.trim()} → ${parts[1]!.trim()}` : s.langPair ?? "—";
+                    const seconds = sessionSeconds(s);
                     return (
-                      <div key={s.id} className="grid grid-cols-4 text-sm px-4 py-2.5 border-t border-border/60">
+                      <div key={s.id} className={cn("grid text-sm px-4 py-2.5 border-t border-border/60 min-w-[640px]", usagePay ? "grid-cols-5" : "grid-cols-4")}>
                         <span className="truncate pr-2 text-primary/90" title={langLabel}>{langLabel}</span>
                         <span>{d.toLocaleDateString()}</span>
                         <span>{d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
-                        <span className="text-right">{formatDurationSeconds(s.durationSeconds)}</span>
+                        <span className="text-right tabular-nums">{formatDurationSeconds(seconds)}</span>
+                        {usagePay && (
+                          <span className="text-right font-semibold text-blue-600 dark:text-blue-400 tabular-nums">
+                            {formatUserMoney(earningsForSeconds(seconds, usagePay), usagePay.currency)}
+                          </span>
+                        )}
                       </div>
                     );
                   })

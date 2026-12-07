@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 
-const STORAGE_KEY = "interpreterai-session-pay-rate";
+/** Old shared browser copy. Removed so one account cannot paint its rate onto the next. */
+const LEGACY_SHARED_RATE_KEY = "interpreterai-session-pay-rate";
 const SEEN_KEY = "interpreterai-session-pay-seen";
 
 type PayUnit = "hour" | "minute";
@@ -33,22 +34,12 @@ function currencyCodes(): string[] {
   return [...pinned, ...rest];
 }
 
-function readRate(): PayRate {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return DEFAULT_RATE;
-    const parsed = JSON.parse(raw) as Partial<PayRate>;
-    const currency = typeof parsed.currency === "string" && /^[A-Z]{3}$/.test(parsed.currency)
-      ? parsed.currency
-      : "USD";
-    const amount = typeof parsed.amount === "number" && Number.isFinite(parsed.amount) && parsed.amount > 0
-      ? parsed.amount
-      : null;
-    const unit: PayUnit = parsed.unit === "hour" ? "hour" : "minute";
-    return { currency, amount, unit };
-  } catch {
-    return DEFAULT_RATE;
-  }
+function rateFromServer(body: unknown): PayRate {
+  const row = body && typeof body === "object" ? body as { currency?: unknown; amount?: unknown; unit?: unknown } : {};
+  const currency = typeof row.currency === "string" && /^[A-Z]{3}$/.test(row.currency) ? row.currency : "USD";
+  const amount = typeof row.amount === "number" && Number.isFinite(row.amount) && row.amount > 0 ? row.amount : null;
+  const unit: PayUnit = row.unit === "hour" ? "hour" : "minute";
+  return { currency, amount, unit };
 }
 
 function currencySymbol(code: string): string {
@@ -76,22 +67,22 @@ function formatMoney(amount: number, currency: string): string {
   }
 }
 
-function persistRate(next: PayRate) {
+async function saveRate(next: PayRate): Promise<boolean> {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    const res = await fetch("/api/auth/session-pay", {
+      method: "PUT",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        currency: next.currency,
+        amount: next.amount,
+        unit: next.unit,
+      }),
+    });
+    return res.ok;
   } catch {
-    /* private mode */
+    return false;
   }
-  void fetch("/api/auth/session-pay", {
-    method: "PUT",
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      currency: next.currency,
-      amount: next.amount,
-      unit: next.unit,
-    }),
-  }).catch(() => {});
 }
 
 function earningsForMinutes(minutes: number, rate: number, unit: PayUnit): number {
@@ -101,9 +92,11 @@ function earningsForMinutes(minutes: number, rate: number, unit: PayUnit): numbe
 }
 
 export function SessionPayBadge({
+  userId,
   minutes,
   wsDark,
 }: {
+  userId: number;
   minutes: number;
   wsDark: boolean;
 }) {
@@ -122,18 +115,31 @@ export function SessionPayBadge({
   });
 
   useEffect(() => {
-    const saved = readRate();
-    setRate(saved);
-    setDraftCurrency(saved.currency);
-    setDraftUnit(saved.unit);
-    setDraftAmount(saved.amount == null ? "" : String(saved.amount));
     try {
-      setSeen(localStorage.getItem(SEEN_KEY) === "1");
-      if (localStorage.getItem(STORAGE_KEY)) persistRate(saved);
+      localStorage.removeItem(LEGACY_SHARED_RATE_KEY);
     } catch {
       /* private mode */
     }
-  }, []);
+    let cancelled = false;
+    setRate(DEFAULT_RATE);
+    setDraftAmount("");
+    setDraftCurrency("USD");
+    setDraftUnit("minute");
+    void fetch("/api/auth/session-pay", { credentials: "include" })
+      .then(async (res) => (res.ok ? res.json() : null))
+      .then((body) => {
+        if (cancelled || !body) return;
+        const saved = rateFromServer(body);
+        setRate(saved);
+        setDraftCurrency(saved.currency);
+        setDraftUnit(saved.amount == null ? "minute" : saved.unit);
+        setDraftAmount(saved.amount == null ? "" : String(saved.amount));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
 
   const currencies = useMemo(() => currencyCodes(), []);
   const shownCurrencies = useMemo(() => {
@@ -173,9 +179,11 @@ export function SessionPayBadge({
       unit: draftUnit,
       amount: draftReady ? draftNumber : null,
     };
-    setRate(next);
-    persistRate(next);
-    setOpen(false);
+    void saveRate(next).then((ok) => {
+      if (!ok) return;
+      setRate(next);
+      setOpen(false);
+    });
   }
 
   return (

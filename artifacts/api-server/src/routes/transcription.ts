@@ -26,7 +26,11 @@ import {
   touchActivity,
   translationEnabledForUser,
 } from "../lib/usage.js";
-import { computeBillableSecondsFromSessionRow } from "../lib/session-billable-seconds.js";
+import {
+  computeBillableSecondsFromSessionRow,
+  effectiveSessionSecondsSql,
+  effectiveSessionSecondsSqlAliasS,
+} from "../lib/session-billable-seconds.js";
 import { findTermHints } from "../data/terminology.js";
 import {
   initInterpreterGlossaries,
@@ -87,6 +91,8 @@ import {
 import {
   appCalendarDateAndHour,
   startOfAppDay,
+  startOfAppDayAfterIsoDate,
+  startOfAppDayFromIsoDate,
   startOfAppDayMinusDays,
   startOfAppMonth,
 } from "@workspace/app-timezone";
@@ -1746,31 +1752,43 @@ router.get("/sessions", requireAuth, async (req, res) => {
   const userId = req.session.userId!;
   const limit  = Math.min(Number(req.query.limit) || 50, 200);
 
-  // ── period filter: today | week | month | custom | all (default)
+  // ── period filter: today | yesterday | week | month | custom | all (default)
   const period = String(req.query.period ?? "all");
   const now    = new Date();
   const rawFrom = String(req.query.from ?? "").trim();
   const rawTo = String(req.query.to ?? "").trim();
+  const todayStartNy = startOfAppDay(now);
+  const yesterdayStartNy = startOfAppDayMinusDays(now, 1);
+  const weekAgoNy = startOfAppDayMinusDays(now, 6);
+  const monthStartNy = startOfAppMonth(now);
+
+  function instantFromQuery(raw: string, edge: "start" | "end"): Date | null {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+      return edge === "start" ? startOfAppDayFromIsoDate(raw) : startOfAppDayAfterIsoDate(raw);
+    }
+    const parsed = new Date(raw);
+    return Number.isFinite(parsed.getTime()) ? parsed : null;
+  }
 
   function periodStart(p: string): Date | null {
-    if (p === "today") return startOfAppDay(now);
-    if (p === "week") return startOfAppDayMinusDays(now, 6);
-    if (p === "month") return startOfAppMonth(now);
-    if (p === "custom" && rawFrom) {
-      const parsed = new Date(rawFrom);
-      if (Number.isFinite(parsed.getTime())) return parsed;
-    }
+    if (p === "today") return todayStartNy;
+    if (p === "yesterday") return yesterdayStartNy;
+    if (p === "week") return weekAgoNy;
+    if (p === "month") return monthStartNy;
+    if (p === "custom" && rawFrom) return instantFromQuery(rawFrom, "start");
     return null; // "all"
   }
 
-  const fromDate = periodStart(period);
+  let customFrom = rawFrom ? instantFromQuery(rawFrom, "start") : null;
+  let customTo = rawTo ? instantFromQuery(rawTo, "end") : null;
+  if (customFrom && customTo && customFrom.getTime() > customTo.getTime()) {
+    customFrom = rawTo ? instantFromQuery(rawTo, "start") : null;
+    customTo = rawFrom ? instantFromQuery(rawFrom, "end") : null;
+  }
+
+  const fromDate = period === "custom" ? customFrom : periodStart(period);
   const toDate =
-    period === "custom" && rawTo
-      ? (() => {
-          const parsed = new Date(rawTo);
-          return Number.isFinite(parsed.getTime()) ? parsed : null;
-        })()
-      : null;
+    period === "yesterday" ? todayStartNy : period === "custom" ? customTo : null;
 
   // Sessions list filtered by period
   const baseWhere =
@@ -1786,6 +1804,7 @@ router.get("/sessions", requireAuth, async (req, res) => {
       startedAt:       sessionsTable.startedAt,
       endedAt:         sessionsTable.endedAt,
       durationSeconds: sessionsTable.durationSeconds,
+      billableSeconds: effectiveSessionSecondsSql(),
       langPair:        sessionsTable.langPair,
     })
     .from(sessionsTable)
@@ -1794,15 +1813,13 @@ router.get("/sessions", requireAuth, async (req, res) => {
     .limit(limit);
 
   // Aggregate stats for the selected period (+ always compute today & week for sidebar widgets)
-  const todayStartNy = startOfAppDay(now);
-  const weekAgoNy = startOfAppDayMinusDays(now, 6);
-
   const aggCols = {
     count:        sql<number>`count(*)::int`,
     totalSeconds: sql<number>`coalesce(sum(duration_seconds),0)::int`,
   };
+  const billable = sql.raw(effectiveSessionSecondsSqlAliasS());
 
-  const [[periodAgg], [lifetime], [today], [week]] = await Promise.all([
+  const [[periodAgg], [lifetime], [today], [week], [usageBuckets], [payRow]] = await Promise.all([
     fromDate && toDate
       ? db
           .select(aggCols)
@@ -1814,6 +1831,38 @@ router.get("/sessions", requireAuth, async (req, res) => {
     db.select(aggCols).from(sessionsTable).where(eq(sessionsTable.userId, userId)),
     db.select(aggCols).from(sessionsTable).where(and(eq(sessionsTable.userId, userId), gte(sessionsTable.startedAt, todayStartNy))),
     db.select(aggCols).from(sessionsTable).where(and(eq(sessionsTable.userId, userId), gte(sessionsTable.startedAt, weekAgoNy))),
+    db
+      .select({
+        daySeconds: sql<number>`COALESCE(SUM((${billable})) FILTER (WHERE s.started_at >= ${todayStartNy}), 0)`,
+        daySessions: sql<number>`COUNT(*) FILTER (WHERE s.started_at >= ${todayStartNy})::int`,
+        yesterdaySeconds: sql<number>`COALESCE(SUM((${billable})) FILTER (WHERE s.started_at >= ${yesterdayStartNy} AND s.started_at < ${todayStartNy}), 0)`,
+        yesterdaySessions: sql<number>`COUNT(*) FILTER (WHERE s.started_at >= ${yesterdayStartNy} AND s.started_at < ${todayStartNy})::int`,
+        weekSeconds: sql<number>`COALESCE(SUM((${billable})) FILTER (WHERE s.started_at >= ${weekAgoNy}), 0)`,
+        weekSessions: sql<number>`COUNT(*) FILTER (WHERE s.started_at >= ${weekAgoNy})::int`,
+        monthSeconds: sql<number>`COALESCE(SUM((${billable})) FILTER (WHERE s.started_at >= ${monthStartNy}), 0)`,
+        monthSessions: sql<number>`COUNT(*) FILTER (WHERE s.started_at >= ${monthStartNy})::int`,
+        customSeconds: sql<number>`COALESCE(SUM((${billable})) FILTER (WHERE ${
+          customFrom && customTo
+            ? sql`s.started_at >= ${customFrom} AND s.started_at < ${customTo}`
+            : sql`FALSE`
+        }), 0)`,
+        customSessions: sql<number>`COUNT(*) FILTER (WHERE ${
+          customFrom && customTo
+            ? sql`s.started_at >= ${customFrom} AND s.started_at < ${customTo}`
+            : sql`FALSE`
+        })::int`,
+      })
+      .from(sql`sessions s`)
+      .where(sql`s.user_id = ${userId}`),
+    db
+      .select({
+        sessionPayCurrency: usersTable.sessionPayCurrency,
+        sessionPayAmount: usersTable.sessionPayAmount,
+        sessionPayUnit: usersTable.sessionPayUnit,
+      })
+      .from(usersTable)
+      .where(eq(usersTable.id, userId))
+      .limit(1),
   ]);
 
   const periodCount   = periodAgg?.count       ?? 0;
@@ -1821,8 +1870,27 @@ router.get("/sessions", requireAuth, async (req, res) => {
   const todayCount    = today?.count            ?? 0;
   const todaySeconds  = today?.totalSeconds     ?? 0;
 
+  const finite = (value: unknown): number => {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : 0;
+  };
+  const bucket = (seconds: unknown, sessionsCount: unknown) => ({
+    seconds: Math.max(0, finite(seconds)),
+    sessions: Math.max(0, Math.round(finite(sessionsCount))),
+  });
+  const payAmount = Number(payRow?.sessionPayAmount);
+  const payCurrency = payRow?.sessionPayCurrency ?? "";
+  const payUnit = payRow?.sessionPayUnit === "hour" ? "hour" : payRow?.sessionPayUnit === "minute" ? "minute" : null;
+  const pay =
+    payUnit && Number.isFinite(payAmount) && payAmount > 0 && /^[A-Z]{3}$/.test(payCurrency)
+      ? { currency: payCurrency, amount: payAmount, unit: payUnit }
+      : null;
+
   res.json({
-    sessions,
+    sessions: sessions.map((row) => ({
+      ...row,
+      billableSeconds: Math.max(0, finite(row.billableSeconds)),
+    })),
     period,
     from: fromDate ? fromDate.toISOString() : null,
     to: toDate ? toDate.toISOString() : null,
@@ -1838,6 +1906,18 @@ router.get("/sessions", requireAuth, async (req, res) => {
     avgSessionMinutes:   todayCount > 0 ? Math.round(todaySeconds / todayCount / 60) : 0,
     weekSessions:        week?.count ?? 0,
     weekMinutes:         Math.round((week?.totalSeconds ?? 0) / 60),
+    /** Their saved workspace rate. Null until they set an amount. Not an InterpreterAI charge. */
+    pay,
+    /** Billable time in America/New_York. Week is today plus the previous 6 days. */
+    buckets: {
+      day: bucket(usageBuckets?.daySeconds, usageBuckets?.daySessions),
+      yesterday: bucket(usageBuckets?.yesterdaySeconds, usageBuckets?.yesterdaySessions),
+      week: bucket(usageBuckets?.weekSeconds, usageBuckets?.weekSessions),
+      month: bucket(usageBuckets?.monthSeconds, usageBuckets?.monthSessions),
+      custom: customFrom && customTo
+        ? bucket(usageBuckets?.customSeconds, usageBuckets?.customSessions)
+        : null,
+    },
   });
 });
 

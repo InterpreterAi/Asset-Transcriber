@@ -1086,6 +1086,31 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 }
 
 // ── Me ─────────────────────────────────────────────────────────────────────
+/** This account's workspace rate. Empty until they save one. Not shared with other accounts. */
+router.get("/session-pay", requireAuth, async (req, res) => {
+  try {
+    const [row] = await db
+      .select({
+        sessionPayCurrency: usersTable.sessionPayCurrency,
+        sessionPayAmount: usersTable.sessionPayAmount,
+        sessionPayUnit: usersTable.sessionPayUnit,
+      })
+      .from(usersTable)
+      .where(eq(usersTable.id, req.session.userId!))
+      .limit(1);
+    const amount = Number(row?.sessionPayAmount);
+    const currency = row?.sessionPayCurrency ?? null;
+    const unit = row?.sessionPayUnit === "hour" || row?.sessionPayUnit === "minute" ? row.sessionPayUnit : null;
+    const saved = Number.isFinite(amount) && amount > 0 && typeof currency === "string" && /^[A-Z]{3}$/.test(currency) && unit
+      ? { currency, amount, unit }
+      : { currency: null, amount: null, unit: null };
+    res.json(saved);
+  } catch (err) {
+    logger.error({ err, userId: req.session.userId }, "GET /session-pay failed");
+    res.status(500).json({ error: "Could not load your pay rate." });
+  }
+});
+
 /** Workspace pay chip. Their own rate, not a charge. Amount null clears it. */
 router.put("/session-pay", requireAuth, async (req, res) => {
   const body = (req.body ?? {}) as { currency?: unknown; amount?: unknown; unit?: unknown };

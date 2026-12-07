@@ -2085,7 +2085,7 @@ export default function WorkspaceDefault() {
                   </>
                 )}
               </span>
-              <SessionPayBadge minutes={displayUsedMinutes} wsDark={wsDark} />
+              <SessionPayBadge userId={user.id} minutes={displayUsedMinutes} wsDark={wsDark} />
             </div>
             {isTrialLikePlanType(user.planType) ? (
               <div className={`hidden sm:flex px-2.5 py-1 rounded-full text-xs font-medium border items-center gap-1.5 ${
