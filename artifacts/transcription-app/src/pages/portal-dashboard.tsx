@@ -2,10 +2,11 @@ import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
 import { ApiError, getGetMeQueryKey, useGetMe } from "@workspace/api-client-react";
 import { ArrowLeft, BarChart3, BookOpen, CalendarDays, CreditCard, Gift, LifeBuoy, Mic2, Zap } from "lucide-react";
-import { cn, isTrialLikePlanType, workspacePlanDisplayName, workspaceUsageShowsSlashUnlimited } from "@/lib/utils";
+import { cn, isTrialLikePlanType, workspaceUsageShowsSlashUnlimited } from "@/lib/utils";
 import { goBackOr } from "@/lib/url-page-state";
 import { loginUrlForReturnTo } from "@/lib/auth-redirect";
 import { DeleteAccountSection } from "@/components/DeleteAccountSection";
+import { customerBillingPlanName, PlanManagePanel } from "@/components/plan-manage-panel";
 
 type PortalTab = "usage" | "billing" | "account";
 type Period = "day" | "yesterday" | "week" | "month" | "custom";
@@ -184,6 +185,7 @@ export default function PortalDashboard({ initialTab }: { initialTab: PortalTab 
   const [monthAnchor, setMonthAnchor] = useState(() => appTodayIso().slice(0, 7));
   const [billingPortalLoading, setBillingPortalLoading] = useState(false);
   const [billingPortalError, setBillingPortalError] = useState<string | null>(null);
+  const [overviewNonce, setOverviewNonce] = useState(0);
 
   useEffect(() => {
     if (!meFetched || meLoading) return;
@@ -204,7 +206,7 @@ export default function PortalDashboard({ initialTab }: { initialTab: PortalTab 
       .then((d) => setOverview(d))
       .catch(() => setOverview(null))
       .finally(() => setOverviewLoading(false));
-  }, [me, meLoading, meFetched, meError, setLocation]);
+  }, [me, meLoading, meFetched, meError, setLocation, overviewNonce]);
 
   useEffect(() => {
     if (!me) return;
@@ -261,7 +263,7 @@ export default function PortalDashboard({ initialTab }: { initialTab: PortalTab 
     }
   };
 
-  if (meLoading || overviewLoading || !me) {
+  if (meLoading || !me || (overviewLoading && !overview)) {
     return (
       <div className="min-h-screen bg-background flex items-center justify-center">
         <div className="w-8 h-8 rounded-full border-2 border-border border-t-primary animate-spin" />
@@ -367,7 +369,7 @@ export default function PortalDashboard({ initialTab }: { initialTab: PortalTab 
             <div className="rounded-2xl border border-border p-5">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <p className="text-xs uppercase tracking-wide text-muted-foreground">{workspacePlanDisplayName(userPlanType)}</p>
+                  <p className="text-xs uppercase tracking-wide text-muted-foreground">{customerBillingPlanName(userPlanType)}</p>
                   <p className="text-3xl font-semibold">
                     {formatDurationSeconds(usedMinutes * 60)}
                     {usagePay && (
@@ -380,11 +382,6 @@ export default function PortalDashboard({ initialTab }: { initialTab: PortalTab 
                     </span>
                   </p>
                 </div>
-                {trialLike && (
-                  <button onClick={() => setLocation("/pricing")} className="h-10 px-4 rounded-lg bg-primary text-primary-foreground text-sm font-semibold">
-                    Upgrade
-                  </button>
-                )}
               </div>
               {!showUnlimitedCap && (
                 <div className="mt-4 h-2 rounded-full bg-muted overflow-hidden">
@@ -397,6 +394,15 @@ export default function PortalDashboard({ initialTab }: { initialTab: PortalTab 
                 </p>
               )}
             </div>
+
+            <PlanManagePanel
+              userId={me.id}
+              email={me.email ?? null}
+              planType={userPlanType}
+              isAdmin={Boolean(me.isAdmin)}
+              overview={overview}
+              onChanged={() => setOverviewNonce((n) => n + 1)}
+            />
 
             <div className="rounded-2xl border border-border p-5">
               <div className="flex flex-wrap items-end justify-between gap-3">
@@ -534,50 +540,15 @@ export default function PortalDashboard({ initialTab }: { initialTab: PortalTab 
             <div className="rounded-2xl border border-border p-5">
               <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
                 <div>
-                  <p className="text-xl font-semibold">{trialLike ? "Free Trial" : workspacePlanDisplayName(userPlanType)}</p>
+                  <p className="text-xl font-semibold">{trialLike ? "Free Trial" : customerBillingPlanName(userPlanType)}</p>
                   <p className="text-sm text-muted-foreground mt-1">
-                    {overview?.capabilities?.manageHint ??
-                      (trialLike
-                        ? "Start a plan to unlock monthly billing controls."
-                        : "Your current subscription billing status.")}
+                    {!trialLike && !overview?.user.billingProvider
+                      ? "No card or PayPal is linked. You can still change this plan below."
+                      : (overview?.capabilities?.manageHint ??
+                        (trialLike
+                          ? "Choose a plan when you are ready."
+                          : "Your current subscription."))}
                   </p>
-                </div>
-                <div className="flex flex-wrap gap-2 shrink-0">
-                  {trialLike ? (
-                    <button
-                      onClick={() => setLocation("/pricing")}
-                      className="h-10 px-4 rounded-lg bg-primary text-primary-foreground text-sm font-semibold"
-                    >
-                      Upgrade
-                    </button>
-                  ) : (
-                    <>
-                      {overview?.capabilities?.canOpenProviderPortal !== false && (
-                        <button
-                          onClick={() => void openBillingPortal()}
-                          disabled={billingPortalLoading}
-                          className="h-10 px-4 rounded-lg bg-primary text-primary-foreground text-sm font-semibold disabled:opacity-60"
-                        >
-                          {billingPortalLoading
-                            ? "Opening…"
-                            : overview?.user.billingProvider === "paddle"
-                              ? "Manage payment & plan"
-                              : overview?.user.billingProvider === "paypal"
-                                ? "Manage on PayPal"
-                                : "Manage"}
-                        </button>
-                      )}
-                      {overview?.capabilities?.canSwitchToCard && (
-                        <button
-                          type="button"
-                          onClick={() => setLocation("/workspace?panel=profile")}
-                          className="h-10 px-4 rounded-lg border border-border text-sm font-semibold hover:bg-muted"
-                        >
-                          Switch to card
-                        </button>
-                      )}
-                    </>
-                  )}
                 </div>
               </div>
               <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
@@ -605,24 +576,16 @@ export default function PortalDashboard({ initialTab }: { initialTab: PortalTab 
                   <p className="font-medium">{renewalRaw ? new Date(renewalRaw).toLocaleDateString() : "-"}</p>
                 </div>
               </div>
-              {!trialLike && (
-                <ul className="mt-4 text-sm text-muted-foreground space-y-1.5 list-disc pl-5">
-                  {overview?.user.billingProvider === "paddle" && (
-                    <>
-                      <li>Update card or payment method in the Paddle portal</li>
-                      <li>Change plan or cancel anytime from the same portal</li>
-                      <li>Invoices and receipts appear below and in Paddle</li>
-                    </>
-                  )}
-                  {overview?.user.billingProvider === "paypal" && (
-                    <>
-                      <li>Manage or cancel PayPal Autopay from Manage on PayPal</li>
-                      <li>Switch to card (Paddle) in your workspace profile for invoices and payment-method controls</li>
-                    </>
-                  )}
-                </ul>
-              )}
             </div>
+
+            <PlanManagePanel
+              userId={me.id}
+              email={me.email ?? null}
+              planType={userPlanType}
+              isAdmin={Boolean(me.isAdmin)}
+              overview={overview}
+              onChanged={() => setOverviewNonce((n) => n + 1)}
+            />
 
             <div className="rounded-2xl border border-border p-5">
               <h2 className="text-lg font-medium">Invoices</h2>
@@ -648,10 +611,12 @@ export default function PortalDashboard({ initialTab }: { initialTab: PortalTab 
                       {trialLike
                         ? "."
                         : overview?.user.billingProvider === "paypal"
-                          ? ". Open PayPal Autopay for payment history, or switch to card."
-                          : ". Open the billing portal to view receipts."}
+                          ? ". Open PayPal for payment history, or switch to card."
+                          : overview?.capabilities?.canOpenProviderPortal
+                            ? ". Open the billing portal to view receipts."
+                            : ". Receipts show up here after a card or PayPal payment."}
                     </p>
-                    {!trialLike && overview?.capabilities?.canOpenProviderPortal !== false && (
+                    {!trialLike && overview?.capabilities?.canOpenProviderPortal && (
                       <button
                         type="button"
                         onClick={() => void openBillingPortal()}
@@ -706,10 +671,19 @@ export default function PortalDashboard({ initialTab }: { initialTab: PortalTab 
                 </div>
                 <div>
                   <p className="text-xs text-muted-foreground">Plan</p>
-                  <p className="font-medium">{workspacePlanDisplayName(userPlanType)}</p>
+                  <p className="font-medium">{customerBillingPlanName(userPlanType)}</p>
                 </div>
               </div>
             </div>
+
+            <PlanManagePanel
+              userId={me.id}
+              email={me.email ?? null}
+              planType={userPlanType}
+              isAdmin={Boolean(me.isAdmin)}
+              overview={overview}
+              onChanged={() => setOverviewNonce((n) => n + 1)}
+            />
 
             {!me.isAdmin && (
               <DeleteAccountSection
