@@ -83,12 +83,54 @@ function tabPath(tab: PortalTab): string {
 }
 
 function formatDurationSeconds(seconds: number | null): string {
-  if (!seconds || seconds <= 0) return "0m";
+  if (seconds == null || seconds <= 0) return "0m";
+  if (seconds < 60) return "<1m";
   const mins = Math.round(seconds / 60);
   if (mins < 60) return `${mins}m`;
   const h = Math.floor(mins / 60);
   const m = mins % 60;
   return m > 0 ? `${h}h ${m}m` : `${h}h`;
+}
+
+function addIsoDays(iso: string, days: number): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, (m ?? 1) - 1, d ?? 1));
+  dt.setUTCDate(dt.getUTCDate() + days);
+  return dt.toISOString().slice(0, 10);
+}
+
+function mondayIso(iso: string): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  const weekday = new Date(Date.UTC(y, (m ?? 1) - 1, d ?? 1)).getUTCDay();
+  const delta = weekday === 0 ? -6 : 1 - weekday;
+  return addIsoDays(iso, delta);
+}
+
+function prettyDay(iso: string): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  return new Date(Date.UTC(y, (m ?? 1) - 1, d ?? 1)).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+function prettyMonth(yearMonth: string): string {
+  const [y, m] = yearMonth.split("-").map(Number);
+  return new Date(Date.UTC(y, (m ?? 1) - 1, 1)).toLocaleDateString("en-US", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+function weekRangeLabel(iso: string): string {
+  const start = mondayIso(iso);
+  return `${prettyDay(start)} – ${prettyDay(addIsoDays(start, 6))}`;
+}
+
+function formatInNewYork(iso: string, options: Intl.DateTimeFormatOptions): string {
+  return new Date(iso).toLocaleString("en-US", { timeZone: "America/New_York", ...options });
 }
 
 function appTodayIso(): string {
@@ -137,6 +179,9 @@ export default function PortalDashboard({ initialTab }: { initialTab: PortalTab 
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [customFrom, setCustomFrom] = useState(appTodayIso);
   const [customTo, setCustomTo] = useState(appTodayIso);
+  const [dayAnchor, setDayAnchor] = useState(appTodayIso);
+  const [weekAnchor, setWeekAnchor] = useState(appTodayIso);
+  const [monthAnchor, setMonthAnchor] = useState(() => appTodayIso().slice(0, 7));
   const [billingPortalLoading, setBillingPortalLoading] = useState(false);
   const [billingPortalError, setBillingPortalError] = useState<string | null>(null);
 
@@ -168,6 +213,9 @@ export default function PortalDashboard({ initialTab }: { initialTab: PortalTab 
     const params = new URLSearchParams();
     params.set("limit", "200");
     params.set("period", mapPeriod);
+    if (period === "day") params.set("anchor", dayAnchor);
+    if (period === "week") params.set("anchor", weekAnchor);
+    if (period === "month") params.set("anchor", monthAnchor);
     if (customFrom) params.set("from", customFrom);
     if (customTo) params.set("to", customTo);
     setSessionsLoading(true);
@@ -196,7 +244,7 @@ export default function PortalDashboard({ initialTab }: { initialTab: PortalTab 
         setUsagePay(null);
       })
       .finally(() => setSessionsLoading(false));
-  }, [period, customFrom, customTo, me]);
+  }, [period, customFrom, customTo, dayAnchor, weekAnchor, monthAnchor, me]);
 
   const openBillingPortal = async () => {
     setBillingPortalError(null);
@@ -235,6 +283,15 @@ export default function PortalDashboard({ initialTab }: { initialTab: PortalTab 
   const selectedSeconds = selectedBucket?.seconds ?? historySessions.reduce((sum, row) => sum + sessionSeconds(row), 0);
   const selectedCount = selectedBucket?.sessions ?? historySessions.length;
   const selectedEarnings = usagePay ? earningsForSeconds(selectedSeconds, usagePay) : null;
+  const todayIso = appTodayIso();
+  const yesterdayIso = addIsoDays(todayIso, -1);
+
+  function selectPeriod(next: Period) {
+    if (next === "day") setDayAnchor(todayIso);
+    if (next === "week") setWeekAnchor(todayIso);
+    if (next === "month") setMonthAnchor(todayIso.slice(0, 7));
+    setPeriod(next);
+  }
 
   return (
     <div className="min-h-screen bg-background">
@@ -346,20 +403,20 @@ export default function PortalDashboard({ initialTab }: { initialTab: PortalTab 
                 <div>
                   <h2 className="text-lg font-medium">History</h2>
                   <p className="text-xs text-muted-foreground mt-1">
-                    Day, yesterday, and month follow America/New_York. Week is the last 7 days.
+                    Dates use New York time. Week starts Monday.
                     {usagePay
-                      ? ` Your rate is ${formatUserMoney(usagePay.amount, usagePay.currency)}/${usagePay.unit === "hour" ? "hr" : "min"}. That amount is yours, not a charge from us.`
+                      ? ` Your rate is ${formatUserMoney(usagePay.amount, usagePay.currency)}/${usagePay.unit === "hour" ? "hr" : "min"}.`
                       : " Set your rate with the $ in the workspace to see what that time is worth."}
                   </p>
                 </div>
               </div>
               <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
                 {([
-                  { k: "day", l: "Day" },
-                  { k: "yesterday", l: "Yesterday" },
-                  { k: "week", l: "Week" },
-                  { k: "month", l: "Month" },
-                  { k: "custom", l: "Custom" },
+                  { k: "day", l: "Day", range: prettyDay(period === "day" ? dayAnchor : todayIso) },
+                  { k: "yesterday", l: "Yesterday", range: prettyDay(yesterdayIso) },
+                  { k: "week", l: "Week", range: weekRangeLabel(period === "week" ? weekAnchor : todayIso) },
+                  { k: "month", l: "Month", range: prettyMonth(period === "month" ? monthAnchor : todayIso.slice(0, 7)) },
+                  { k: "custom", l: "Custom", range: `${prettyDay(customFrom)} – ${prettyDay(customTo)}` },
                 ] as const).map((p) => {
                   const bucket = usageBuckets?.[p.k] ?? null;
                   const earned = usagePay && bucket ? earningsForSeconds(bucket.seconds, usagePay) : null;
@@ -367,13 +424,14 @@ export default function PortalDashboard({ initialTab }: { initialTab: PortalTab 
                     <button
                       key={p.k}
                       type="button"
-                      onClick={() => setPeriod(p.k)}
+                      onClick={() => selectPeriod(p.k)}
                       className={cn(
                         "rounded-xl border p-3 text-left",
                         period === p.k ? "border-primary bg-primary/5" : "border-border hover:bg-muted/40",
                       )}
                     >
                       <p className="text-xs text-muted-foreground">{p.l}</p>
+                      <p className="text-[10px] text-muted-foreground/80 mt-0.5">{p.range}</p>
                       <p className="text-lg font-semibold tabular-nums mt-1">
                         {bucket ? formatDurationSeconds(bucket.seconds) : "—"}
                       </p>
@@ -386,13 +444,27 @@ export default function PortalDashboard({ initialTab }: { initialTab: PortalTab 
                   );
                 })}
               </div>
-              {period === "custom" && (
-                <div className="mt-3 flex flex-wrap items-center gap-2">
-                  <input type="date" value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} className="h-9 px-3 rounded-lg border border-border text-sm bg-background" />
-                  <span className="text-muted-foreground text-sm">to</span>
-                  <input type="date" value={customTo} onChange={(e) => setCustomTo(e.target.value)} className="h-9 px-3 rounded-lg border border-border text-sm bg-background" />
-                </div>
-              )}
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                {period === "day" && (
+                  <input type="date" value={dayAnchor} onChange={(e) => e.target.value && setDayAnchor(e.target.value)} className="h-9 px-3 rounded-lg border border-border text-sm bg-background" />
+                )}
+                {period === "week" && (
+                  <>
+                    <span className="text-xs text-muted-foreground">Week of</span>
+                    <input type="date" value={weekAnchor} onChange={(e) => e.target.value && setWeekAnchor(e.target.value)} className="h-9 px-3 rounded-lg border border-border text-sm bg-background" />
+                  </>
+                )}
+                {period === "month" && (
+                  <input type="month" value={monthAnchor} onChange={(e) => e.target.value && setMonthAnchor(e.target.value)} className="h-9 px-3 rounded-lg border border-border text-sm bg-background" />
+                )}
+                {period === "custom" && (
+                  <>
+                    <input type="date" value={customFrom} onChange={(e) => e.target.value && setCustomFrom(e.target.value)} className="h-9 px-3 rounded-lg border border-border text-sm bg-background" />
+                    <span className="text-muted-foreground text-sm">to</span>
+                    <input type="date" value={customTo} onChange={(e) => e.target.value && setCustomTo(e.target.value)} className="h-9 px-3 rounded-lg border border-border text-sm bg-background" />
+                  </>
+                )}
+              </div>
               {!sessionsLoading && selectedCount > 0 && (
                 <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 gap-3">
                   <div className="rounded-xl border border-border p-3">
@@ -432,7 +504,6 @@ export default function PortalDashboard({ initialTab }: { initialTab: PortalTab 
                   <div className="px-4 py-6 text-sm text-muted-foreground">No session history for this range.</div>
                 ) : (
                   historySessions.map((s) => {
-                    const d = new Date(s.startedAt);
                     const parts = s.langPair ? s.langPair.split("→") : [];
                     const langLabel =
                       parts.length === 2 ? `${parts[0]!.trim()} → ${parts[1]!.trim()}` : s.langPair ?? "—";
@@ -440,8 +511,8 @@ export default function PortalDashboard({ initialTab }: { initialTab: PortalTab 
                     return (
                       <div key={s.id} className={cn("grid text-sm px-4 py-2.5 border-t border-border/60 min-w-[640px]", usagePay ? "grid-cols-5" : "grid-cols-4")}>
                         <span className="truncate pr-2 text-primary/90" title={langLabel}>{langLabel}</span>
-                        <span>{d.toLocaleDateString()}</span>
-                        <span>{d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</span>
+                        <span>{formatInNewYork(s.startedAt, { month: "numeric", day: "numeric", year: "numeric" })}</span>
+                        <span>{formatInNewYork(s.startedAt, { hour: "numeric", minute: "2-digit" })}</span>
                         <span className="text-right tabular-nums">{formatDurationSeconds(seconds)}</span>
                         {usagePay && (
                           <span className="text-right font-semibold text-blue-600 dark:text-blue-400 tabular-nums">

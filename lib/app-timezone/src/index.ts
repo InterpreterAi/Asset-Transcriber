@@ -19,6 +19,28 @@ export function startOfAppMonth(ref: Date = new Date()): Date {
   return DateTime.fromJSDate(ref).setZone(APP_TIME_ZONE).startOf("month").toUTC().toJSDate();
 }
 
+/** First instant of the next app-calendar month. Exclusive end of the month containing `ref`. */
+export function startOfNextAppMonth(ref: Date = new Date()): Date {
+  return DateTime.fromJSDate(ref).setZone(APP_TIME_ZONE).startOf("month").plus({ months: 1 }).toUTC().toJSDate();
+}
+
+/** Monday 00:00 in America/New_York for the week that contains `ref`. */
+export function startOfAppWeek(ref: Date = new Date()): Date {
+  const dt = DateTime.fromJSDate(ref).setZone(APP_TIME_ZONE).startOf("day");
+  return dt.minus({ days: dt.weekday - 1 }).toUTC().toJSDate();
+}
+
+/** Next Monday 00:00 in America/New_York. Exclusive end of the week that contains `ref`. */
+export function startOfNextAppWeek(ref: Date = new Date()): Date {
+  const dt = DateTime.fromJSDate(ref).setZone(APP_TIME_ZONE).startOf("day");
+  return dt.minus({ days: dt.weekday - 1 }).plus({ weeks: 1 }).toUTC().toJSDate();
+}
+
+/** Shift by whole app-calendar days. `1` is the next New York midnight. */
+export function shiftAppDays(ref: Date, days: number): Date {
+  return DateTime.fromJSDate(ref).setZone(APP_TIME_ZONE).startOf("day").plus({ days }).toUTC().toJSDate();
+}
+
 /** `YYYY-MM` for the app-calendar month containing `ref`. */
 export function appYearMonthContaining(ref: Date = new Date()): string {
   return DateTime.fromJSDate(ref).setZone(APP_TIME_ZONE).toFormat("yyyy-MM");

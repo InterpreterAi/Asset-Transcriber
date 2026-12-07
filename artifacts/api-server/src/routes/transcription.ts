@@ -90,11 +90,16 @@ import {
 } from "../lib/feedback-gate.js";
 import {
   appCalendarDateAndHour,
+  appMonthRangeUtc,
+  shiftAppDays,
   startOfAppDay,
   startOfAppDayAfterIsoDate,
   startOfAppDayFromIsoDate,
   startOfAppDayMinusDays,
   startOfAppMonth,
+  startOfAppWeek,
+  startOfNextAppMonth,
+  startOfNextAppWeek,
 } from "@workspace/app-timezone";
 import { sendDailyLimitReachedEmail } from "../lib/transactional-email.js";
 import {
@@ -1759,8 +1764,11 @@ router.get("/sessions", requireAuth, async (req, res) => {
   const rawTo = String(req.query.to ?? "").trim();
   const todayStartNy = startOfAppDay(now);
   const yesterdayStartNy = startOfAppDayMinusDays(now, 1);
-  const weekAgoNy = startOfAppDayMinusDays(now, 6);
-  const monthStartNy = startOfAppMonth(now);
+  const thisWeekStart = startOfAppWeek(now);
+  const thisWeekEnd = startOfNextAppWeek(now);
+  const thisMonthStart = startOfAppMonth(now);
+  const thisMonthEnd = startOfNextAppMonth(now);
+  const anchorRaw = String(req.query.anchor ?? "").trim();
 
   function instantFromQuery(raw: string, edge: "start" | "end"): Date | null {
     if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
@@ -1770,15 +1778,6 @@ router.get("/sessions", requireAuth, async (req, res) => {
     return Number.isFinite(parsed.getTime()) ? parsed : null;
   }
 
-  function periodStart(p: string): Date | null {
-    if (p === "today") return todayStartNy;
-    if (p === "yesterday") return yesterdayStartNy;
-    if (p === "week") return weekAgoNy;
-    if (p === "month") return monthStartNy;
-    if (p === "custom" && rawFrom) return instantFromQuery(rawFrom, "start");
-    return null; // "all"
-  }
-
   let customFrom = rawFrom ? instantFromQuery(rawFrom, "start") : null;
   let customTo = rawTo ? instantFromQuery(rawTo, "end") : null;
   if (customFrom && customTo && customFrom.getTime() > customTo.getTime()) {
@@ -1786,9 +1785,27 @@ router.get("/sessions", requireAuth, async (req, res) => {
     customTo = rawFrom ? instantFromQuery(rawFrom, "end") : null;
   }
 
-  const fromDate = period === "custom" ? customFrom : periodStart(period);
-  const toDate =
-    period === "yesterday" ? todayStartNy : period === "custom" ? customTo : null;
+  const anchorDay = /^\d{4}-\d{2}-\d{2}$/.test(anchorRaw) ? startOfAppDayFromIsoDate(anchorRaw) : null;
+  const anchorMonth = /^\d{4}-\d{2}$/.test(anchorRaw) ? appMonthRangeUtc(anchorRaw) : null;
+  const view = ((): { start: Date | null; end: Date | null } => {
+    if (period === "today") {
+      const start = anchorDay ?? todayStartNy;
+      return { start, end: shiftAppDays(start, 1) };
+    }
+    if (period === "yesterday") return { start: yesterdayStartNy, end: todayStartNy };
+    if (period === "week") {
+      const ref = anchorDay ?? now;
+      return { start: startOfAppWeek(ref), end: startOfNextAppWeek(ref) };
+    }
+    if (period === "month") {
+      if (anchorMonth) return { start: anchorMonth.start, end: anchorMonth.endExclusive };
+      return { start: thisMonthStart, end: thisMonthEnd };
+    }
+    if (period === "custom") return { start: customFrom, end: customTo };
+    return { start: null, end: null };
+  })();
+  const fromDate = view.start;
+  const toDate = view.end;
 
   // Sessions list filtered by period
   const baseWhere =
@@ -1830,17 +1847,31 @@ router.get("/sessions", requireAuth, async (req, res) => {
         : db.select(aggCols).from(sessionsTable).where(eq(sessionsTable.userId, userId)),
     db.select(aggCols).from(sessionsTable).where(eq(sessionsTable.userId, userId)),
     db.select(aggCols).from(sessionsTable).where(and(eq(sessionsTable.userId, userId), gte(sessionsTable.startedAt, todayStartNy))),
-    db.select(aggCols).from(sessionsTable).where(and(eq(sessionsTable.userId, userId), gte(sessionsTable.startedAt, weekAgoNy))),
+    db.select(aggCols).from(sessionsTable).where(and(
+      eq(sessionsTable.userId, userId),
+      gte(sessionsTable.startedAt, thisWeekStart),
+      lt(sessionsTable.startedAt, thisWeekEnd),
+    )),
     db
       .select({
         daySeconds: sql<number>`COALESCE(SUM((${billable})) FILTER (WHERE s.started_at >= ${todayStartNy}), 0)`,
         daySessions: sql<number>`COUNT(*) FILTER (WHERE s.started_at >= ${todayStartNy})::int`,
         yesterdaySeconds: sql<number>`COALESCE(SUM((${billable})) FILTER (WHERE s.started_at >= ${yesterdayStartNy} AND s.started_at < ${todayStartNy}), 0)`,
         yesterdaySessions: sql<number>`COUNT(*) FILTER (WHERE s.started_at >= ${yesterdayStartNy} AND s.started_at < ${todayStartNy})::int`,
-        weekSeconds: sql<number>`COALESCE(SUM((${billable})) FILTER (WHERE s.started_at >= ${weekAgoNy}), 0)`,
-        weekSessions: sql<number>`COUNT(*) FILTER (WHERE s.started_at >= ${weekAgoNy})::int`,
-        monthSeconds: sql<number>`COALESCE(SUM((${billable})) FILTER (WHERE s.started_at >= ${monthStartNy}), 0)`,
-        monthSessions: sql<number>`COUNT(*) FILTER (WHERE s.started_at >= ${monthStartNy})::int`,
+        weekSeconds: sql<number>`COALESCE(SUM((${billable})) FILTER (WHERE s.started_at >= ${thisWeekStart} AND s.started_at < ${thisWeekEnd}), 0)`,
+        weekSessions: sql<number>`COUNT(*) FILTER (WHERE s.started_at >= ${thisWeekStart} AND s.started_at < ${thisWeekEnd})::int`,
+        monthSeconds: sql<number>`COALESCE(SUM((${billable})) FILTER (WHERE s.started_at >= ${thisMonthStart} AND s.started_at < ${thisMonthEnd}), 0)`,
+        monthSessions: sql<number>`COUNT(*) FILTER (WHERE s.started_at >= ${thisMonthStart} AND s.started_at < ${thisMonthEnd})::int`,
+        viewSeconds: sql<number>`COALESCE(SUM((${billable})) FILTER (WHERE ${
+          fromDate && toDate
+            ? sql`s.started_at >= ${fromDate} AND s.started_at < ${toDate}`
+            : sql`FALSE`
+        }), 0)`,
+        viewSessions: sql<number>`COUNT(*) FILTER (WHERE ${
+          fromDate && toDate
+            ? sql`s.started_at >= ${fromDate} AND s.started_at < ${toDate}`
+            : sql`FALSE`
+        })::int`,
         customSeconds: sql<number>`COALESCE(SUM((${billable})) FILTER (WHERE ${
           customFrom && customTo
             ? sql`s.started_at >= ${customFrom} AND s.started_at < ${customTo}`
@@ -1908,16 +1939,31 @@ router.get("/sessions", requireAuth, async (req, res) => {
     weekMinutes:         Math.round((week?.totalSeconds ?? 0) / 60),
     /** Their saved workspace rate. Null until they set an amount. Not an InterpreterAI charge. */
     pay,
-    /** Billable time in America/New_York. Week is today plus the previous 6 days. */
-    buckets: {
-      day: bucket(usageBuckets?.daySeconds, usageBuckets?.daySessions),
-      yesterday: bucket(usageBuckets?.yesterdaySeconds, usageBuckets?.yesterdaySessions),
-      week: bucket(usageBuckets?.weekSeconds, usageBuckets?.weekSessions),
-      month: bucket(usageBuckets?.monthSeconds, usageBuckets?.monthSessions),
-      custom: customFrom && customTo
-        ? bucket(usageBuckets?.customSeconds, usageBuckets?.customSessions)
-        : null,
-    },
+    /**
+     * Billable time in America/New_York.
+     * Week is Monday–Sunday. Month is the calendar month.
+     * The open period uses the requested range; the others stay on the current period.
+     */
+    buckets: (() => {
+      const cards = {
+        day: bucket(usageBuckets?.daySeconds, usageBuckets?.daySessions),
+        yesterday: bucket(usageBuckets?.yesterdaySeconds, usageBuckets?.yesterdaySessions),
+        week: bucket(usageBuckets?.weekSeconds, usageBuckets?.weekSessions),
+        month: bucket(usageBuckets?.monthSeconds, usageBuckets?.monthSessions),
+        custom: customFrom && customTo
+          ? bucket(usageBuckets?.customSeconds, usageBuckets?.customSessions)
+          : null,
+      };
+      if (fromDate && toDate) {
+        const viewBucket = bucket(usageBuckets?.viewSeconds, usageBuckets?.viewSessions);
+        if (period === "today") cards.day = viewBucket;
+        else if (period === "yesterday") cards.yesterday = viewBucket;
+        else if (period === "week") cards.week = viewBucket;
+        else if (period === "month") cards.month = viewBucket;
+        else if (period === "custom") cards.custom = viewBucket;
+      }
+      return cards;
+    })(),
   });
 });
 
