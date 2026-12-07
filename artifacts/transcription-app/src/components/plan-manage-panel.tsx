@@ -330,7 +330,7 @@ export function PlanManagePanel(props: {
         )}
         {provider === "paddle" && (
           <p className="text-sm text-muted-foreground">
-            Update card opens Paddle. Cancel opens Paddle’s cancel page for this card. Choosing another plan updates this subscription. It does not add a second one.
+            Update card and Cancel open Paddle. Sign in with the email on this account. Paddle emails a link, then you can change the card or stop renewal. Choosing another plan updates this subscription. It does not add a second one.
           </p>
         )}
         {provider === "stripe" && (

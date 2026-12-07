@@ -101,6 +101,27 @@ export function paddleCancelUrlFromSubscription(data: unknown): string {
   return firstHttpUrl(asRecord(rec.management_urls).cancel);
 }
 
+/**
+ * InterpreterAI live customer portal. Paddle shows this sign-in when a
+ * subscription link has no session token. Customers enter their email and
+ * Paddle sends the link to change the card or cancel.
+ */
+export const PADDLE_LIVE_CUSTOMER_PORTAL_LOGIN =
+  "https://customer-portal.paddle.com/login/cpl_01m1aew6x2g70zqd23k2s9cztq";
+
+/** Hosted Paddle page for one subscription. The browser follows this to the customer portal. */
+export function paddleHostedManagementUrl(opts: {
+  subscriptionId: string;
+  intent?: "manage" | "cancel";
+  environment?: "sandbox" | "live";
+}): string {
+  const id = opts.subscriptionId.trim();
+  const host =
+    opts.environment === "sandbox" ? "https://sandbox-buyer-portal.paddle.com" : "https://buyer-portal.paddle.com";
+  const action = opts.intent === "cancel" ? "cancel" : "update-payment-method";
+  return `${host}/subscriptions/${encodeURIComponent(id)}/${action}`;
+}
+
 export function extractPaddleSubscriptionId(data: unknown): string {
   const rec = asRecord(data);
   if (typeof rec.subscription_id === "string" && rec.subscription_id.trim()) return rec.subscription_id.trim();

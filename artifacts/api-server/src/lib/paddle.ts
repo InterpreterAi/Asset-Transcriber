@@ -24,6 +24,8 @@ import {
   paddleApiKeyKind,
   paddleApiKeyLooksLikeClientToken,
   paddleCanceledAccessStillActive,
+  PADDLE_LIVE_CUSTOMER_PORTAL_LOGIN,
+  paddleHostedManagementUrl,
   paddleManagementUrlFromSubscription,
   paddleTransactionBelongsToUser,
   pickPaddleCancelUrl,
@@ -616,6 +618,16 @@ export async function resolvePaddleCustomerPortalUrl(opts: {
       logger.warn({ err, customerId }, "Paddle subscription list failed while opening the portal");
     }
   }
+
+  if (subscriptionId.startsWith("sub_")) {
+    logger.warn({ err: lastError, intent }, "Paddle signed-in session refused; opening the hosted portal");
+    return paddleHostedManagementUrl({
+      subscriptionId,
+      intent,
+      environment: paddleEnvironment(),
+    });
+  }
+  if (paddleEnvironment() === "live") return PADDLE_LIVE_CUSTOMER_PORTAL_LOGIN;
 
   if (lastError instanceof PaddleApiError) throw lastError;
   if (lastError instanceof Error && lastError.message) {

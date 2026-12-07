@@ -19,6 +19,7 @@ import {
   paddleApiKeyLooksLikeClientToken,
   paddleCanceledAccessStillActive,
   paddleCancelUrlFromSubscription,
+  paddleHostedManagementUrl,
   paddleManagementUrlFromSubscription,
   pickPaddleCancelUrl,
   paddleTransactionBelongsToUser,
@@ -260,6 +261,25 @@ describe("Paddle billing links", () => {
         },
       }),
       "https://customer-portal.paddle.com/cpl_123?action=update_payment",
+    );
+  });
+
+  it("builds the hosted Paddle page for a card subscription", () => {
+    assert.equal(
+      paddleHostedManagementUrl({
+        subscriptionId: "sub_01example",
+        intent: "manage",
+        environment: "live",
+      }),
+      "https://buyer-portal.paddle.com/subscriptions/sub_01example/update-payment-method",
+    );
+    assert.equal(
+      paddleHostedManagementUrl({
+        subscriptionId: "sub_01example",
+        intent: "cancel",
+        environment: "live",
+      }),
+      "https://buyer-portal.paddle.com/subscriptions/sub_01example/cancel",
     );
   });
 });
