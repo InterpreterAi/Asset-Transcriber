@@ -209,6 +209,19 @@ describe("Paddle billing links", () => {
     );
   });
 
+  it("sends cancel to the portal overview when Paddle did not include a cancel link", () => {
+    assert.equal(
+      pickPaddleCancelUrl({
+        data: {
+          urls: {
+            general: { overview: "https://customer-portal.paddle.com/cpl_123?action=overview" },
+          },
+        },
+      }),
+      "https://customer-portal.paddle.com/cpl_123?action=overview",
+    );
+  });
+
   it("uses the subscription cancel link and ignores the card-update link", () => {
     assert.equal(
       pickPaddleCancelUrl({

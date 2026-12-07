@@ -851,8 +851,14 @@ router.post("/manage-billing", requireAuth, async (req: any, res) => {
         });
         return;
       } catch (err) {
-        if (intent === "cancel" || (!user.paypalSubscriptionId && !user.stripeCustomerId)) throw err;
-        logger.warn({ err, userId }, "Paddle billing link failed; opening the other payment method");
+        const message = err instanceof Error && err.message ? err.message : "Failed to open Paddle";
+        const statusCode =
+          err && typeof err === "object" && "statusCode" in err && typeof (err as { statusCode?: unknown }).statusCode === "number"
+            ? (err as { statusCode: number }).statusCode
+            : 502;
+        logger.error({ err, userId, intent }, "Paddle billing link failed");
+        res.status(statusCode >= 400 && statusCode < 600 ? statusCode : 502).json({ error: message });
+        return;
       }
     }
 

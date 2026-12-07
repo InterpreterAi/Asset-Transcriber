@@ -24,7 +24,6 @@ import {
   paddleApiKeyKind,
   paddleApiKeyLooksLikeClientToken,
   paddleCanceledAccessStillActive,
-  paddleCancelUrlFromSubscription,
   paddleManagementUrlFromSubscription,
   paddleTransactionBelongsToUser,
   pickPaddleCancelUrl,
@@ -148,8 +147,11 @@ export async function paddleFetch<T = unknown>(path: string, init?: RequestInit)
   });
   const json = (await res.json().catch(() => null)) as T;
   if (!res.ok) {
-    const errObj = (json as { error?: { detail?: string; code?: string } } | null)?.error;
-    const detail = errObj?.detail || `Paddle API ${res.status}`;
+    const errObj = (json as { error?: { detail?: string; code?: string; errors?: Array<{ detail?: string; message?: string }> } } | null)?.error;
+    const nested = Array.isArray(errObj?.errors)
+      ? errObj.errors.map((row) => row.detail || row.message || "").find((line) => line.trim())
+      : "";
+    const detail = nested || errObj?.detail || `Paddle API ${res.status}`;
     throw new PaddleApiError(detail, res.status, json);
   }
   return json;
@@ -519,97 +521,10 @@ export async function createPaddleCheckoutTransaction(opts: {
 }
 
 export async function createPaddlePortalUrl(customerId: string, subscriptionId?: string | null): Promise<string> {
-  const sub = (subscriptionId ?? "").trim();
-  const body = sub.startsWith("sub_") ? { subscription_ids: [sub] } : {};
-  const json = await paddleFetch(
-    `/customers/${encodeURIComponent(customerId)}/portal-sessions`,
-    { method: "POST", body: JSON.stringify(body) },
-  );
+  const json = await createPaddlePortalSession(customerId, subscriptionId);
   const url = pickPaddlePortalUrl(json);
   if (!url) throw new PaddleApiError("Paddle portal URL missing", 502, json);
   return url;
-}
-
-/**
- * Open the card / billing page for a paid Paddle subscriber.
- * Portal session first (signed in). If that fails, the subscription's payment-method link.
- * Plan name does not matter — Basic, Professional, Soniox X, and the default stack all use this.
- */
-export async function resolvePaddleBillingUrl(opts: {
-  customerId?: string | null;
-  subscriptionId?: string | null;
-}): Promise<string> {
-  const customerId = (opts.customerId ?? "").trim();
-  const subscriptionId = (opts.subscriptionId ?? "").trim();
-  let portalError: unknown = null;
-
-  if (customerId.startsWith("ctm_")) {
-    try {
-      return await createPaddlePortalUrl(customerId, subscriptionId);
-    } catch (err) {
-      portalError = err;
-      logger.warn({ err, customerId, subscriptionId }, "Paddle portal session failed; trying subscription management URL");
-    }
-  }
-
-  if (subscriptionId.startsWith("sub_")) {
-    try {
-      const sub = await fetchPaddleSubscription(subscriptionId);
-      const management = paddleManagementUrlFromSubscription(sub);
-      if (management) return management;
-      const recovered = extractPaddleCustomerId(sub);
-      if (recovered.startsWith("ctm_") && recovered !== customerId) {
-        return await createPaddlePortalUrl(recovered, subscriptionId);
-      }
-    } catch (err) {
-      logger.warn({ err, subscriptionId }, "Paddle subscription management URL failed");
-      if (!portalError) portalError = err;
-    }
-  }
-
-  if (portalError) throw portalError;
-  throw new PaddleApiError("No Paddle billing link for this account", 404);
-}
-
-/** Customer-facing cancel page for the active Paddle subscription. */
-export async function resolvePaddleCancelUrl(opts: {
-  customerId?: string | null;
-  subscriptionId?: string | null;
-}): Promise<string> {
-  const customerId = (opts.customerId ?? "").trim();
-  const subscriptionId = (opts.subscriptionId ?? "").trim();
-  let portalError: unknown = null;
-
-  if (subscriptionId.startsWith("sub_")) {
-    try {
-      const sub = await fetchPaddleSubscription(subscriptionId);
-      const cancel = paddleCancelUrlFromSubscription(sub);
-      if (cancel) return cancel;
-      const recovered = extractPaddleCustomerId(sub);
-      if (recovered.startsWith("ctm_")) {
-        const session = await createPaddlePortalSession(recovered, subscriptionId);
-        const fromSession = pickPaddleCancelUrl(session);
-        if (fromSession) return fromSession;
-      }
-    } catch (err) {
-      portalError = err;
-      logger.warn({ err, subscriptionId }, "Paddle cancel link from subscription failed");
-    }
-  }
-
-  if (customerId.startsWith("ctm_")) {
-    try {
-      const session = await createPaddlePortalSession(customerId, subscriptionId);
-      const fromSession = pickPaddleCancelUrl(session);
-      if (fromSession) return fromSession;
-    } catch (err) {
-      if (!portalError) portalError = err;
-      logger.warn({ err, customerId, subscriptionId }, "Paddle cancel portal session failed");
-    }
-  }
-
-  if (portalError) throw portalError;
-  throw new PaddleApiError("No Paddle cancel link for this account", 404);
 }
 
 async function createPaddlePortalSession(customerId: string, subscriptionId?: string | null): Promise<unknown> {
@@ -619,6 +534,109 @@ async function createPaddlePortalSession(customerId: string, subscriptionId?: st
     method: "POST",
     body: JSON.stringify(body),
   });
+}
+
+async function paddlePortalUrlFromSession(
+  customerId: string,
+  subscriptionId: string | null,
+  intent: "manage" | "cancel",
+): Promise<string> {
+  const session = await createPaddlePortalSession(customerId, subscriptionId);
+  const url = intent === "cancel" ? pickPaddleCancelUrl(session) : pickPaddlePortalUrl(session);
+  if (!url) throw new PaddleApiError("Paddle portal URL missing", 502, session);
+  return url;
+}
+
+/**
+ * Signed-in Paddle page for a card subscriber.
+ * Overview is where they update the card or cancel. A bad stored subscription id
+ * must not block that: retry the customer alone, then the subscription's own links.
+ */
+export async function resolvePaddleCustomerPortalUrl(opts: {
+  customerId?: string | null;
+  subscriptionId?: string | null;
+  intent?: "manage" | "cancel";
+}): Promise<string> {
+  const intent = opts.intent ?? "manage";
+  let customerId = (opts.customerId ?? "").trim();
+  const subscriptionId = (opts.subscriptionId ?? "").trim();
+  let lastError: unknown = null;
+  let subscription: unknown = null;
+
+  if (subscriptionId.startsWith("sub_")) {
+    try {
+      subscription = await fetchPaddleSubscription(subscriptionId);
+      const recovered = extractPaddleCustomerId(subscription);
+      if (!customerId.startsWith("ctm_") && recovered.startsWith("ctm_")) customerId = recovered;
+    } catch (err) {
+      lastError = err;
+      logger.warn({ err, subscriptionId }, "Paddle subscription lookup failed while opening the portal");
+    }
+  }
+
+  if (customerId.startsWith("ctm_")) {
+    const sessionTries: Array<string | null> = [];
+    if (subscriptionId.startsWith("sub_")) sessionTries.push(subscriptionId);
+    sessionTries.push(null);
+    for (const sid of sessionTries) {
+      try {
+        return await paddlePortalUrlFromSession(customerId, sid, intent);
+      } catch (err) {
+        lastError = err;
+        logger.warn({ err, customerId, subscriptionId: sid }, "Paddle portal session failed");
+      }
+    }
+  }
+
+  if (subscription) {
+    const direct = intent === "cancel" ? pickPaddleCancelUrl(subscription) : paddleManagementUrlFromSubscription(subscription);
+    if (direct) return direct;
+  }
+
+  if (customerId.startsWith("ctm_")) {
+    try {
+      const listed = await paddleFetch<{ data?: unknown[] }>(
+        `/subscriptions?customer_id=${encodeURIComponent(customerId)}&per_page=10`,
+      );
+      const rows = Array.isArray(listed.data) ? listed.data : [];
+      for (const row of rows) {
+        const direct = intent === "cancel" ? pickPaddleCancelUrl(row) : paddleManagementUrlFromSubscription(row);
+        if (direct) return direct;
+        const sid = extractPaddleSubscriptionId(row);
+        if (!sid.startsWith("sub_")) continue;
+        try {
+          return await paddlePortalUrlFromSession(customerId, sid, intent);
+        } catch (err) {
+          lastError = err;
+          logger.warn({ err, customerId, subscriptionId: sid }, "Paddle portal session for listed subscription failed");
+        }
+      }
+    } catch (err) {
+      lastError = err;
+      logger.warn({ err, customerId }, "Paddle subscription list failed while opening the portal");
+    }
+  }
+
+  if (lastError instanceof PaddleApiError) throw lastError;
+  if (lastError instanceof Error && lastError.message) {
+    throw new PaddleApiError(lastError.message, 502);
+  }
+  throw new PaddleApiError("No Paddle billing link for this account", 404);
+}
+
+export async function resolvePaddleBillingUrl(opts: {
+  customerId?: string | null;
+  subscriptionId?: string | null;
+}): Promise<string> {
+  return resolvePaddleCustomerPortalUrl({ ...opts, intent: "manage" });
+}
+
+/** Paddle cancel page, or the portal overview when Paddle did not send a cancel deep link. */
+export async function resolvePaddleCancelUrl(opts: {
+  customerId?: string | null;
+  subscriptionId?: string | null;
+}): Promise<string> {
+  return resolvePaddleCustomerPortalUrl({ ...opts, intent: "cancel" });
 }
 
 export async function listPaddleCustomerInvoices(customerId: string): Promise<

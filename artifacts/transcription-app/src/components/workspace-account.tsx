@@ -596,10 +596,17 @@ export function useWorkspaceAccount(user: WorkspaceAccountUser | null | undefine
                       )}
                       <button
                         type="button"
-                        onClick={() => setLocation("/billing")}
-                        className="w-full h-8 rounded-lg border border-border text-xs font-medium text-foreground hover:bg-muted transition-colors flex items-center justify-center gap-1.5"
+                        onClick={() => {
+                          if (billingProvider === "paddle" || billingProvider === "paypal") {
+                            void handleManageBilling();
+                            return;
+                          }
+                          setLocation("/billing");
+                        }}
+                        disabled={upgradeLoading === "portal"}
+                        className="w-full h-8 rounded-lg border border-border text-xs font-medium text-foreground hover:bg-muted transition-colors flex items-center justify-center gap-1.5 disabled:opacity-60"
                       >
-                        Manage Billing
+                        {upgradeLoading === "portal" ? "Opening…" : "Manage Billing"}
                       </button>
                       {canSwitchToCard && paddleCheckoutOn && (
                         <button

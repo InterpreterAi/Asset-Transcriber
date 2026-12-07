@@ -78,7 +78,10 @@ export function paddleManagementUrlFromSubscription(data: unknown): string {
   return firstHttpUrl(management.update_payment_method) || firstHttpUrl(management.cancel);
 }
 
-/** Customer cancel link from a portal session or a subscription payload. */
+/**
+ * Cancel deep link when Paddle sent one. Otherwise the portal overview, where
+ * the customer can update the card or cancel.
+ */
 export function pickPaddleCancelUrl(payload: unknown): string {
   const data = asRecord(asRecord(payload).data ?? payload);
   const urls = asRecord(data.urls);
@@ -87,7 +90,9 @@ export function pickPaddleCancelUrl(payload: unknown): string {
     const cancel = firstHttpUrl(asRecord(row).cancel_subscription);
     if (cancel) return cancel;
   }
-  return firstHttpUrl(asRecord(data.management_urls).cancel);
+  const fromSubscription = firstHttpUrl(asRecord(data.management_urls).cancel);
+  if (fromSubscription) return fromSubscription;
+  return pickPaddlePortalUrl(payload);
 }
 
 /** Cancel link on a Paddle subscription. This is not the card-update link. */
