@@ -1,11 +1,30 @@
 /**
  * Trial · Soniox X only.
  *
- * Originals are never rewritten. The translation column is Soniox's own
- * wording, except two meaning collisions the model keeps getting backwards:
- * dialect sexual Arabic rendered as food ("تتناك" → "eat"), and "come"
- * (arrival) rendered as orgasm. No dialect-to-فصحى word swap.
+ * Client-side meaning locks for the TRANSLATION column. Originals are never
+ * rewritten. Fixes two Soniox two-way failures:
+ * - dialect sexual Arabic rendered as food ("تتناك" → "eat")
+ * - informal English rendered as dialect Arabic instead of فصحى
  */
+
+import { lockArabicTranslationToMsa } from "./lock-arabic-translation-msa";
+
+function lettersOnly(s: string): string {
+  return (s ?? "")
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{M}\p{N}\s]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function latinCount(s: string): number {
+  return (s.match(/[A-Za-z]/g) ?? []).length;
+}
+
+function arabicCount(s: string): number {
+  return (s.match(/[\u0600-\u06FF]/g) ?? []).length;
+}
 
 function endPunct(s: string): string {
   return s.match(/[\s.!?؟،؛]+$/u)?.[0] ?? "";
@@ -17,6 +36,30 @@ function withEndPunct(body: string, from: string): string {
 }
 
 const SEXUAL_AR_RE = /تتناك|يتناك|اتناك|تنتاك|تنيك|ينيك|أنيك/;
+
+/**
+ * English originals whose Arabic translation must be فصحى (whole-utterance swap).
+ * Longer phrases first.
+ */
+const EN_UTTERANCE_TO_MSA: { source: string; target: string }[] = [
+  { source: "What the fuck do you mean, bro", target: "ماذا تقصد بحق الجحيم يا رجل" },
+  { source: "What the fuck do you mean bro", target: "ماذا تقصد بحق الجحيم يا رجل" },
+  { source: "What the fuck do you mean", target: "ماذا تقصد بحق الجحيم" },
+  { source: "What do you mean, bro", target: "ماذا تقصد يا رجل" },
+  { source: "What do you mean bro", target: "ماذا تقصد يا رجل" },
+];
+
+function englishDominant(text: string): boolean {
+  const latin = latinCount(text);
+  const arabic = arabicCount(text);
+  return latin >= 8 && latin > arabic;
+}
+
+function arabicDominant(text: string): boolean {
+  const latin = latinCount(text);
+  const arabic = arabicCount(text);
+  return arabic >= 4 && arabic > latin;
+}
 
 function motionCome(original: string): boolean {
   return /\b(?:come|comes|coming|came)\b/i.test(original);
@@ -67,6 +110,19 @@ function lockComeVersusCum(original: string, translation: string): string {
   return translation;
 }
 
+function lockEnglishToMsa(original: string, translation: string): string {
+  if (!englishDominant(original) || !arabicDominant(translation)) return translation;
+  const o = lettersOnly(original);
+  for (const { source, target } of EN_UTTERANCE_TO_MSA) {
+    const s = lettersOnly(source);
+    if (!s) continue;
+    if (o === s || o.startsWith(`${s} `) || o.endsWith(` ${s}`)) {
+      return withEndPunct(target, translation);
+    }
+  }
+  return translation;
+}
+
 function lockSexualArabicToEnglish(original: string, translation: string): string {
   if (!SEXUAL_AR_RE.test(original)) return translation;
   if (!/\beat\b/i.test(translation)) return translation;
@@ -78,13 +134,19 @@ function lockSexualArabicToEnglish(original: string, translation: string): strin
 }
 
 /**
- * Fix two meaning collisions without touching the original column.
- * Safe on live and final rows. Does not rewrite dialect into فصحى.
+ * Fix translation meaning without touching the original column.
+ * Safe on live and final rows. Arabic translations are always forced to فصحى
+ * regardless of spoken dialect in the Original.
  */
 export function applyFaithfulMeaningFixes(original: string, translation: string): string {
   if (!original.trim() || !translation.trim()) return translation;
-  const out = lockSexualArabicToEnglish(original, translation);
-  return lockComeVersusCum(original, out);
+  let out = lockSexualArabicToEnglish(original, translation);
+  out = lockEnglishToMsa(original, out);
+  // Any Arabic in the translation column → فصحى (not only "arabicDominant").
+  if (/[\u0600-\u06FF]/.test(out)) out = lockArabicTranslationToMsa(out);
+  // After فصحى, so arrival wording is not rewritten back into النشوة.
+  out = lockComeVersusCum(original, out);
+  return out;
 }
 
 /** One-way display pins: dialect/vulgar original → standard target. Never the reverse. */
@@ -97,5 +159,7 @@ export function meaningLockPinPairs(langA: string, langB: string): { source: str
     { source: "يتناك", target: "to get fucked" },
     { source: "عايزة تتناك", target: "wanted to get fucked" },
     { source: "عايز تتناك", target: "wanted to get fucked" },
+    { source: "What the fuck do you mean, bro", target: "ماذا تقصد بحق الجحيم يا رجل" },
+    { source: "What the fuck do you mean", target: "ماذا تقصد بحق الجحيم" },
   ];
 }

@@ -234,8 +234,9 @@ const SonioxXTranscriptRow = memo(function SonioxXTranscriptRow({
 }) {
   const orig = `${row.origFinal}${row.origPartial}`;
   const transRaw = `${row.transFinal}${row.transPartial}`;
-  // Pin the user's glossary and the small clinical set on live partials too,
-  // once that phrase is already in the original. The original column is not rewritten.
+  // Option A: pin against the FULL local glossary (not just the 9.9k Soniox
+  // session slice). Apply on live partials too so glossary wording shows as
+  // soon as the original phrase is present — not only after finalize.
   const transPinned = applyExactGlossaryPins(orig, transRaw, pinPairs);
   const trans = applyFaithfulMeaningFixes(orig, transPinned);
   const origDir = dominantBidiDir(orig, langDir(row.origLang));

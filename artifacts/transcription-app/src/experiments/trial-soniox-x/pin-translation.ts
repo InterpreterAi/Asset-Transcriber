@@ -1,10 +1,11 @@
 /**
  * Trial · Soniox X only.
  *
- * After tokens arrive (final or live partial), pin the translation column to
- * the exact wording when that source phrase is already in the Original.
- * Does not rewrite the original column. Pairs are the user's glossary plus a
- * small clinical set (`displayPinPairs`), not the whole interpreter pack.
+ * Soniox context cannot hold the whole interpreter list. After tokens arrive
+ * (final **or** live partial), pin the translation column to the exact glossary
+ * wording when that source phrase is already present in the Original.
+ * Does not rewrite the original column. Uses the full local pack + user glossary
+ * (`displayPinPairs`), not the 9.9k Soniox session slice.
  */
 import type { GlossaryTerm } from "./interpreter-glossary";
 
