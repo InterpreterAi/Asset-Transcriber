@@ -99,6 +99,7 @@ export function PlanManagePanel(props: {
   const [upgradeLoading, setUpgradeLoading] = useState<string | null>(null);
   const [upgradeError, setUpgradeError] = useState<string | null>(null);
   const [portalLoading, setPortalLoading] = useState(false);
+  const [cancelLoading, setCancelLoading] = useState(false);
   const [portalError, setPortalError] = useState<string | null>(null);
   const [paypalSwitchNote, setPaypalSwitchNote] = useState(false);
   const [paddleProcessing, setPaddleProcessing] = useState(false);
@@ -129,6 +130,26 @@ export function PlanManagePanel(props: {
       setPortalError(err instanceof Error ? err.message : "Billing portal unavailable");
     } finally {
       setPortalLoading(false);
+    }
+  }
+
+  async function openCancel() {
+    setPortalError(null);
+    setCancelLoading(true);
+    try {
+      const res = await fetch("/api/payments/manage-billing", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ intent: "cancel" }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { url?: string; error?: string };
+      if (!res.ok || !data.url) throw new Error(data.error ?? "Cancel page unavailable");
+      window.location.href = data.url;
+    } catch (err) {
+      setPortalError(err instanceof Error ? err.message : "Cancel page unavailable");
+    } finally {
+      setCancelLoading(false);
     }
   }
 
@@ -197,6 +218,10 @@ export function PlanManagePanel(props: {
 
   const portalName =
     provider === "paypal" ? "Manage on PayPal" : provider === "paddle" || provider === "stripe" ? "Update card" : "Manage billing";
+  const canCancel = paidChange && (provider === "paddle" || provider === "paypal" || provider === "stripe");
+  const cancelMethod =
+    provider === "paypal" ? "PayPal" : provider === "paddle" ? "Card (Paddle)" : provider === "stripe" ? "Card (Stripe)" : "";
+  const planColumns = moves.length + (canCancel ? 1 : 0);
 
   return (
     <div className="rounded-2xl border border-border p-5">
@@ -224,7 +249,7 @@ export function PlanManagePanel(props: {
         </p>
       )}
 
-      <div className={cn("mt-4 grid gap-3", moves.length >= 3 ? "sm:grid-cols-3" : "sm:grid-cols-2")}>
+      <div className={cn("mt-4 grid gap-3", planColumns >= 3 ? "sm:grid-cols-3" : "sm:grid-cols-2")}>
         {moves.map((move) => {
           const plan = PLAN_BY_KEY[move.key];
           const label = move.kind === "upgrade" ? "Upgrade" : move.kind === "downgrade" ? "Downgrade" : "Choose";
@@ -243,6 +268,20 @@ export function PlanManagePanel(props: {
             </button>
           );
         })}
+        {canCancel && (
+          <button
+            type="button"
+            onClick={() => void openCancel()}
+            disabled={cancelLoading}
+            className="rounded-xl border border-destructive/40 p-4 text-left hover:bg-destructive/5 transition-colors disabled:opacity-60"
+          >
+            <p className="text-[10px] font-semibold uppercase tracking-wide text-destructive">Cancel</p>
+            <p className="mt-1 font-semibold">Stop renewal</p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {cancelLoading ? "Opening…" : cancelMethod}
+            </p>
+          </button>
+        )}
       </div>
 
       <div className="mt-4 pt-4 border-t border-border space-y-3">
@@ -286,12 +325,12 @@ export function PlanManagePanel(props: {
         )}
         {provider === "paypal" && (
           <p className="text-sm text-muted-foreground">
-            Plan changes stay on this PayPal subscription. Manage on PayPal updates the payment method. Switch to card moves billing to Paddle after the card payment confirms.
+            Plan changes stay on this PayPal subscription. Cancel opens PayPal so you can stop that subscription. Switch to card moves billing to Paddle after the card payment confirms.
           </p>
         )}
         {provider === "paddle" && (
           <p className="text-sm text-muted-foreground">
-            Update card opens Paddle. Choosing another plan updates this card subscription. It does not add a second one.
+            Update card opens Paddle. Cancel opens Paddle’s cancel page for this card. Choosing another plan updates this subscription. It does not add a second one.
           </p>
         )}
         {provider === "stripe" && (

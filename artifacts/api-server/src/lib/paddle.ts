@@ -24,8 +24,10 @@ import {
   paddleApiKeyKind,
   paddleApiKeyLooksLikeClientToken,
   paddleCanceledAccessStillActive,
+  paddleCancelUrlFromSubscription,
   paddleManagementUrlFromSubscription,
   paddleTransactionBelongsToUser,
+  pickPaddleCancelUrl,
   pickPaddlePortalUrl,
   verifyPaddleSignature,
 } from "./paddle-verify.js";
@@ -567,6 +569,56 @@ export async function resolvePaddleBillingUrl(opts: {
 
   if (portalError) throw portalError;
   throw new PaddleApiError("No Paddle billing link for this account", 404);
+}
+
+/** Customer-facing cancel page for the active Paddle subscription. */
+export async function resolvePaddleCancelUrl(opts: {
+  customerId?: string | null;
+  subscriptionId?: string | null;
+}): Promise<string> {
+  const customerId = (opts.customerId ?? "").trim();
+  const subscriptionId = (opts.subscriptionId ?? "").trim();
+  let portalError: unknown = null;
+
+  if (subscriptionId.startsWith("sub_")) {
+    try {
+      const sub = await fetchPaddleSubscription(subscriptionId);
+      const cancel = paddleCancelUrlFromSubscription(sub);
+      if (cancel) return cancel;
+      const recovered = extractPaddleCustomerId(sub);
+      if (recovered.startsWith("ctm_")) {
+        const session = await createPaddlePortalSession(recovered, subscriptionId);
+        const fromSession = pickPaddleCancelUrl(session);
+        if (fromSession) return fromSession;
+      }
+    } catch (err) {
+      portalError = err;
+      logger.warn({ err, subscriptionId }, "Paddle cancel link from subscription failed");
+    }
+  }
+
+  if (customerId.startsWith("ctm_")) {
+    try {
+      const session = await createPaddlePortalSession(customerId, subscriptionId);
+      const fromSession = pickPaddleCancelUrl(session);
+      if (fromSession) return fromSession;
+    } catch (err) {
+      if (!portalError) portalError = err;
+      logger.warn({ err, customerId, subscriptionId }, "Paddle cancel portal session failed");
+    }
+  }
+
+  if (portalError) throw portalError;
+  throw new PaddleApiError("No Paddle cancel link for this account", 404);
+}
+
+async function createPaddlePortalSession(customerId: string, subscriptionId?: string | null): Promise<unknown> {
+  const sub = (subscriptionId ?? "").trim();
+  const body = sub.startsWith("sub_") ? { subscription_ids: [sub] } : {};
+  return paddleFetch(`/customers/${encodeURIComponent(customerId)}/portal-sessions`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
 }
 
 export async function listPaddleCustomerInvoices(customerId: string): Promise<

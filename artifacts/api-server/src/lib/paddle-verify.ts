@@ -78,6 +78,24 @@ export function paddleManagementUrlFromSubscription(data: unknown): string {
   return firstHttpUrl(management.update_payment_method) || firstHttpUrl(management.cancel);
 }
 
+/** Customer cancel link from a portal session or a subscription payload. */
+export function pickPaddleCancelUrl(payload: unknown): string {
+  const data = asRecord(asRecord(payload).data ?? payload);
+  const urls = asRecord(data.urls);
+  const subscriptions = Array.isArray(urls.subscriptions) ? urls.subscriptions : [];
+  for (const row of subscriptions) {
+    const cancel = firstHttpUrl(asRecord(row).cancel_subscription);
+    if (cancel) return cancel;
+  }
+  return firstHttpUrl(asRecord(data.management_urls).cancel);
+}
+
+/** Cancel link on a Paddle subscription. This is not the card-update link. */
+export function paddleCancelUrlFromSubscription(data: unknown): string {
+  const rec = asRecord(data);
+  return firstHttpUrl(asRecord(rec.management_urls).cancel);
+}
+
 export function extractPaddleSubscriptionId(data: unknown): string {
   const rec = asRecord(data);
   if (typeof rec.subscription_id === "string" && rec.subscription_id.trim()) return rec.subscription_id.trim();

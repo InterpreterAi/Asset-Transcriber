@@ -818,6 +818,7 @@ router.post("/test-activate-plan", requireAuth, async (req: any, res) => {
 router.post("/manage-billing", requireAuth, async (req: any, res) => {
   try {
     const userId = Number(req.session.userId);
+    const intent = (req.body as { intent?: unknown } | undefined)?.intent === "cancel" ? "cancel" : "manage";
     const [user] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
     if (!user) {
       res.status(404).json({ error: "User not found" });
@@ -827,11 +828,17 @@ router.post("/manage-billing", requireAuth, async (req: any, res) => {
     // Paddle card billing — any paid plan (Soniox X or the default stack).
     if (user.paddleCustomerId || user.paddleSubscriptionId) {
       try {
-        const { resolvePaddleBillingUrl } = await import("../lib/paddle.js");
-        const url = await resolvePaddleBillingUrl({
-          customerId: user.paddleCustomerId,
-          subscriptionId: user.paddleSubscriptionId,
-        });
+        const { resolvePaddleBillingUrl, resolvePaddleCancelUrl } = await import("../lib/paddle.js");
+        const url =
+          intent === "cancel"
+            ? await resolvePaddleCancelUrl({
+                customerId: user.paddleCustomerId,
+                subscriptionId: user.paddleSubscriptionId,
+              })
+            : await resolvePaddleBillingUrl({
+                customerId: user.paddleCustomerId,
+                subscriptionId: user.paddleSubscriptionId,
+              });
         res.json({
           url,
           provider: "paddle" as const,
@@ -844,7 +851,7 @@ router.post("/manage-billing", requireAuth, async (req: any, res) => {
         });
         return;
       } catch (err) {
-        if (!user.paypalSubscriptionId && !user.stripeCustomerId) throw err;
+        if (intent === "cancel" || (!user.paypalSubscriptionId && !user.stripeCustomerId)) throw err;
         logger.warn({ err, userId }, "Paddle billing link failed; opening the other payment method");
       }
     }

@@ -18,7 +18,9 @@ import {
   paddleApiKeyKind,
   paddleApiKeyLooksLikeClientToken,
   paddleCanceledAccessStillActive,
+  paddleCancelUrlFromSubscription,
   paddleManagementUrlFromSubscription,
+  pickPaddleCancelUrl,
   paddleTransactionBelongsToUser,
   pickPaddlePortalUrl,
   verifyPaddleSignature,
@@ -204,6 +206,34 @@ describe("Paddle billing links", () => {
         },
       }),
       "https://customer-portal.paddle.com/cpl_123?action=update",
+    );
+  });
+
+  it("uses the subscription cancel link and ignores the card-update link", () => {
+    assert.equal(
+      pickPaddleCancelUrl({
+        data: {
+          urls: {
+            general: { overview: "https://customer-portal.paddle.com/cpl_123?action=overview" },
+            subscriptions: [
+              {
+                update_subscription_payment_method: "https://customer-portal.paddle.com/cpl_123?action=update",
+                cancel_subscription: "https://customer-portal.paddle.com/cpl_123?action=cancel",
+              },
+            ],
+          },
+        },
+      }),
+      "https://customer-portal.paddle.com/cpl_123?action=cancel",
+    );
+    assert.equal(
+      paddleCancelUrlFromSubscription({
+        management_urls: {
+          update_payment_method: "https://customer-portal.paddle.com/cpl_123?action=update_payment",
+          cancel: "https://customer-portal.paddle.com/cpl_123?action=cancel",
+        },
+      }),
+      "https://customer-portal.paddle.com/cpl_123?action=cancel",
     );
   });
 

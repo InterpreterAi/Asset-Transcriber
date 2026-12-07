@@ -7,7 +7,7 @@ import { InviteModal } from "@/components/InviteModal";
 import {
   Menu, Mic, Mic2, LogOut, Settings, AlertTriangle, Clock, User,
   Languages, Copy, Check, Monitor, PanelRightClose, PanelRightOpen,
-  Lock, Eye, EyeOff, X, CheckCircle, Zap, ExternalLink, ShieldCheck,
+  Lock, Eye, EyeOff, X, CheckCircle, Zap, ShieldCheck,
   LifeBuoy, BookOpen, StickyNote, Flag, Share2, MessageCircle, AlertCircle, Gift,
   Sparkles, Sun, Moon, ArrowDownToLine, Columns2, Rows3, BarChart3,
 } from "lucide-react";
@@ -1430,34 +1430,13 @@ export default function WorkspaceDefault() {
                     Change Plan
                   </button>
                 )}
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    onClick={() => setLocation("/billing")}
-                    className="h-8 rounded-lg border border-border text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors flex items-center justify-center gap-1.5"
-                  >
-                    <BarChart3 className="w-3.5 h-3.5" />
-                    View Billing
-                  </button>
-                  <button
-                    onClick={() => void handleManageBilling()}
-                    disabled={upgradeLoading === "portal"}
-                    className="h-8 rounded-lg border border-border text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors flex items-center justify-center gap-1.5 disabled:opacity-60"
-                    title={
-                      billingProvider === "paddle"
-                        ? "Update card, invoices, plan, or cancel in Paddle"
-                        : billingProvider === "paypal"
-                          ? "Manage PayPal Autopay"
-                          : "Open billing portal"
-                    }
-                  >
-                    {upgradeLoading === "portal" ? (
-                      <span className="w-3.5 h-3.5 border-2 border-border border-t-foreground rounded-full animate-spin" />
-                    ) : (
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    )}
-                    Manage Billing
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setLocation("/billing")}
+                  className="w-full h-8 rounded-lg border border-border text-xs font-medium text-foreground hover:bg-muted transition-colors flex items-center justify-center gap-1.5"
+                >
+                  Manage Billing
+                </button>
                 {canSwitchToCard && paddleCheckoutOn && (
                   <button
                     type="button"
@@ -1490,14 +1469,6 @@ export default function WorkspaceDefault() {
                     Switch to card
                   </button>
                 )}
-                <button
-                  onClick={() => void handleManageBilling()}
-                  disabled={upgradeLoading === "portal"}
-                  className="w-full h-8 rounded-lg border border-destructive/30 text-xs font-medium text-destructive hover:bg-destructive/5 transition-colors flex items-center justify-center gap-1.5 disabled:opacity-60"
-                  title="Open billing portal to cancel and stop auto-renew."
-                >
-                  Cancel Subscription
-                </button>
                 {upgradeError && activeTab === "profile" && !showUpgrade && (
                   <p className="text-[11px] text-destructive leading-snug">{upgradeError}</p>
                 )}
