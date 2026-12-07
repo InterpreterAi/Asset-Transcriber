@@ -989,6 +989,71 @@ function buildStarterEngineTrialBonusMail(opts: { userId: number; to: string }):
   };
 }
 
+// ── Monday reminder for the same trial audience ─────────────────────────────
+
+export const STARTER_ENGINE_TRIAL_REMINDER_EMAIL_SUBJECT =
+  "Your extra trial days are open this week";
+
+const STARTER_ENGINE_TRIAL_REMINDER_PLAIN_TEXT = `Hi,
+
+Monday is a good day to put those extra trial days to work.
+
+Your InterpreterAI trial is still open. The 2 days we added are there so you can try the live engine on a real call this week. It transcribes and translates in real time, in 62 languages.
+
+Stay focused on the conversation.
+We'll handle the words.
+
+Wishing you a clear and productive week.
+
+Open the workspace:
+https://app.interpreterai.org/workspace
+
+— InterpreterAI`;
+
+function buildStarterEngineTrialReminderMail(opts: { userId: number }): {
+  subject: string;
+  html: string;
+  text: string;
+} {
+  const base = appBaseUrl();
+  const ws = workspaceUrl();
+  const html = renderInterpreterAiEmail({
+    appBaseUrl: base,
+    recipientUserId: opts.userId,
+    heading: "Your extra trial days are open this week",
+    bodyHtml: [
+      emailParagraph("Hi,"),
+      emailParagraph("Monday is a good day to put those extra trial days to work."),
+      emailParagraph(
+        "Your InterpreterAI trial is still open. The 2 days we added are there so you can try the live engine on a real call this week. It transcribes and translates in real time, in 62 languages.",
+      ),
+      emailParagraph("Stay focused on the conversation."),
+      emailParagraph("We'll handle the words."),
+      emailParagraph("Wishing you a clear and productive week."),
+      emailParagraph("Open the workspace:"),
+      emailParagraph("— InterpreterAI"),
+    ].join(""),
+    primaryButton: { href: ws, label: "Open workspace" },
+  });
+  return {
+    subject: STARTER_ENGINE_TRIAL_REMINDER_EMAIL_SUBJECT,
+    html,
+    text: STARTER_ENGINE_TRIAL_REMINDER_PLAIN_TEXT,
+  };
+}
+
+/** Monday reminder for trial accounts that already received the 2-day email. */
+export async function sendStarterEngineTrialReminderEmailWithResult(
+  to: string,
+  opts: { userId: number },
+): Promise<SendEmailResult> {
+  if (!isResendConfigured()) {
+    return { ok: false, exceptionMessage: "RESEND_API_KEY not configured" };
+  }
+  const { subject, html, text } = buildStarterEngineTrialReminderMail(opts);
+  return sendEmailWithResult({ from: RESEND_FROM_ONBOARDING, to, subject, html, text });
+}
+
 /** One-time broadcast: Starter engine + 2 trial days (script sets DB flag after success). */
 export async function sendStarterEngineTrialBonusEmailWithResult(
   to: string,

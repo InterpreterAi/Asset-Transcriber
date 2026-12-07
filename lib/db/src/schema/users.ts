@@ -31,6 +31,8 @@ export const usersTable = pgTable("users", {
   starterEngineTrialBonusAppliedAt: timestamp("starter_engine_trial_bonus_applied_at"),
   /** Set after the Starter-engine announcement email was accepted by Resend. */
   starterEngineTrialBonusEmailSentAt: timestamp("starter_engine_trial_bonus_email_sent_at"),
+  /** Monday reminder to the same trial accounts. Set only after Resend accepts it. */
+  starterEngineTrialReminderSentAt: timestamp("starter_engine_trial_reminder_sent_at"),
   /** When false, skip trial reminder campaign emails (unsubscribe). Other transactional mail unchanged. */
   emailRemindersEnabled: boolean("email_reminders_enabled").notNull().default(true),
   /** Legacy: rows with true and unverified email once blocked login; new email signups are verified at creation. */
