@@ -2,68 +2,79 @@ import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 
 /**
- * Owns the analyser loop so mic/tab-level ticks do not re-render the live transcript.
- * Clones the capture stream so the meter cannot add latency to STT (tab audio included).
- * Trial · Soniox X only.
+ * Level graph for Trial / Basic / Professional Soniox X.
+ * The AudioContext must already be running from the Start click. Creating it
+ * after the session request leaves it suspended, so the bar stays at 0 while
+ * Soniox (MediaRecorder) still hears the call.
+ * The capture is cloned so this analyser is not the track Soniox records.
  */
-export function LiveAudioMeter({ stream }: { stream: MediaStream | null }) {
+export type LiveAudioMeterHandle = {
+  getLevel: () => number;
+  stop: () => void;
+};
+
+export function startLiveAudioMeter(stream: MediaStream, ctx: AudioContext): LiveAudioMeterHandle {
+  let meterStream = stream;
+  try {
+    meterStream = stream.clone();
+  } catch {
+    meterStream = stream;
+  }
+  const source = ctx.createMediaStreamSource(meterStream);
+  const analyser = ctx.createAnalyser();
+  analyser.fftSize = 256;
+  source.connect(analyser);
+  const samples = new Uint8Array(analyser.fftSize);
+  let level = 0;
+  let raf = 0;
+  const tick = () => {
+    if (ctx.state === "suspended") void ctx.resume().catch(() => { /* needs a gesture */ });
+    analyser.getByteTimeDomainData(samples);
+    let sum = 0;
+    for (let i = 0; i < samples.length; i++) {
+      const v = ((samples[i] ?? 128) - 128) / 128;
+      sum += v * v;
+    }
+    level = Math.min(100, Math.sqrt(sum / (samples.length || 1)) * 500);
+    raf = requestAnimationFrame(tick);
+  };
+  void ctx.resume().catch(() => { /* already running, or waiting for the click */ });
+  raf = requestAnimationFrame(tick);
+  return {
+    getLevel: () => level,
+    stop: () => {
+      cancelAnimationFrame(raf);
+      level = 0;
+      try { source.disconnect(); } catch { /* already disconnected */ }
+      try { analyser.disconnect(); } catch { /* already disconnected */ }
+      if (meterStream !== stream) {
+        meterStream.getTracks().forEach((t) => t.stop());
+      }
+    },
+  };
+}
+
+/** Polls the meter started in the Start click. Ticks stay inside this component. */
+export function LiveAudioMeter({ meter }: { meter: LiveAudioMeterHandle | null }) {
   const [level, setLevel] = useState(0);
 
   useEffect(() => {
-    if (!stream) {
+    if (!meter) {
       setLevel(0);
       return;
     }
     let raf = 0;
     let lastUi = 0;
-    let ctx: AudioContext | null = null;
-    let meterStream: MediaStream | null = null;
-    try {
-      meterStream = stream.clone();
-    } catch {
-      meterStream = stream;
-    }
-    const AudioContextCtor =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    try {
-      ctx = new AudioContextCtor();
-      const source = ctx.createMediaStreamSource(meterStream);
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 256;
-      source.connect(analyser);
-      const samples = new Uint8Array(analyser.fftSize);
-      const tick = (now: number) => {
-        analyser.getByteTimeDomainData(samples);
-        let sum = 0;
-        for (let i = 0; i < samples.length; i++) {
-          const v = ((samples[i] ?? 128) - 128) / 128;
-          sum += v * v;
-        }
-        const next = Math.min(100, Math.sqrt(sum / (samples.length || 1)) * 350);
-        if (now - lastUi >= 80) {
-          lastUi = now;
-          setLevel(next);
-        }
-        raf = requestAnimationFrame(tick);
-      };
-      void ctx.resume().then(() => {
-        if (!ctx) return;
-        raf = requestAnimationFrame(tick);
-      });
-    } catch {
-      setLevel(0);
-    }
-    return () => {
-      cancelAnimationFrame(raf);
-      const toClose = ctx;
-      ctx = null;
-      if (meterStream && meterStream !== stream) {
-        meterStream.getTracks().forEach((t) => t.stop());
+    const tick = (now: number) => {
+      if (now - lastUi >= 80) {
+        lastUi = now;
+        setLevel(meter.getLevel());
       }
-      if (toClose) void toClose.close().catch(() => { /* already closed */ });
+      raf = requestAnimationFrame(tick);
     };
-  }, [stream]);
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [meter]);
 
   const pct = Math.round(Math.min(100, Math.max(0, level)));
   const color =

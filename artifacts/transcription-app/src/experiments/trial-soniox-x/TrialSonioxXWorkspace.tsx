@@ -81,7 +81,7 @@ import {
 } from "./interpreter-glossary";
 import { applyExactGlossaryPins } from "./pin-translation";
 import { GLOSSARY_CHANGED_EVENT } from "@/lib/glossary-strict-storage";
-import { LiveAudioMeter } from "./live-audio-meter";
+import { LiveAudioMeter, startLiveAudioMeter, type LiveAudioMeterHandle } from "./live-audio-meter";
 import { LiveElapsedClock } from "./live-elapsed-clock";
 
 const LANG_OPTIONS = workspaceLanguageOptions();
@@ -505,7 +505,9 @@ export default function TrialSonioxXWorkspace() {
   const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [showUserFeedback, setShowUserFeedback] = useState(false);
-  const [meterStream, setMeterStream] = useState<MediaStream | null>(null);
+  const [meterHandle, setMeterHandle] = useState<LiveAudioMeterHandle | null>(null);
+  const meterCtxRef = useRef<AudioContext | null>(null);
+  const meterHandleRef = useRef<LiveAudioMeterHandle | null>(null);
 
   const sessionIdRef = useRef<number | null>(null);
   const heartbeatRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -776,11 +778,43 @@ export default function TrialSonioxXWorkspace() {
     void queryClient.invalidateQueries({ queryKey: getGetMeQueryKey() });
   }, [clearHeartbeat, clearSessionAutoStopTimers, queryClient]);
 
+  const detachMeter = useCallback(() => {
+    meterHandleRef.current?.stop();
+    meterHandleRef.current = null;
+    setMeterHandle(null);
+  }, []);
+
+  const ensureMeterContext = useCallback(() => {
+    const Ctor =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctor) return null;
+    if (!meterCtxRef.current || meterCtxRef.current.state === "closed") {
+      meterCtxRef.current = new Ctor();
+    }
+    void meterCtxRef.current.resume().catch(() => { /* resumed on the next Start click */ });
+    return meterCtxRef.current;
+  }, []);
+
+  const attachMeter = useCallback((stream: MediaStream) => {
+    const ctx = ensureMeterContext();
+    if (!ctx) return;
+    meterHandleRef.current?.stop();
+    try {
+      const handle = startLiveAudioMeter(stream, ctx);
+      meterHandleRef.current = handle;
+      setMeterHandle(handle);
+    } catch {
+      meterHandleRef.current = null;
+      setMeterHandle(null);
+    }
+  }, [ensureMeterContext]);
+
   const stopOwnedMic = useCallback(() => {
-    setMeterStream(null);
+    detachMeter();
     micStreamRef.current?.getTracks().forEach((t) => t.stop());
     micStreamRef.current = null;
-  }, []);
+  }, [detachMeter]);
 
   const releaseTabShare = useCallback(() => {
     tabTitleRef.current = null;
@@ -853,7 +887,11 @@ export default function TrialSonioxXWorkspace() {
     return () => {
       tabShareEpochRef.current += 1;
       stopTranscription({ immediate: true });
-      setMeterStream(null);
+      meterHandleRef.current?.stop();
+      meterHandleRef.current = null;
+      const meterCtx = meterCtxRef.current;
+      meterCtxRef.current = null;
+      if (meterCtx) void meterCtx.close().catch(() => { /* already closed */ });
       micStreamRef.current?.getTracks().forEach((t) => t.stop());
       micStreamRef.current = null;
       tabCaptureStopRef.current?.();
@@ -1019,6 +1057,7 @@ export default function TrialSonioxXWorkspace() {
   }, [liveSessionId]);
 
   const startLive = useCallback(async (providedStream?: MediaStream, shareEpoch?: number) => {
+    ensureMeterContext();
     if (isAdminRef.current) flushAdminSessionTranscriptDownload();
     const shareStale = () => shareEpoch != null && tabShareEpochRef.current !== shareEpoch;
     if (shareStale()) {
@@ -1081,6 +1120,9 @@ export default function TrialSonioxXWorkspace() {
       const apiKey = tokenRes.apiKey?.trim();
       if (!apiKey) throw new Error("Could not issue a transcription token.");
       if (openedMic) micStreamRef.current = stream;
+      // Graph first, while the Start-click AudioContext is still running.
+      // Soniox then records its own clone. Doing this after start() left the bar at 0.
+      attachMeter(stream);
 
       expectCancelRef.current = true;
       try {
@@ -1091,13 +1133,12 @@ export default function TrialSonioxXWorkspace() {
         }, 0);
       }
       if (shareStale()) {
+        detachMeter();
         stopTranscription({ immediate: true });
         stream.getTracks().forEach((t) => t.stop());
         await closeBillingSession();
         return;
       }
-      // The level meter clones the stream. Soniox already clones tab audio once.
-      if (openedMic) setMeterStream(stream);
 
       // ── 5-minute inactivity auto-stop (same as Chuck / chunk-v2) ──────────
       const scheduleInactivity = () => {
@@ -1125,7 +1166,7 @@ export default function TrialSonioxXWorkspace() {
         }).catch(() => { /* permission denied or already stopped */ });
         stopOwnedMic();
       } else {
-        setMeterStream(null);
+        detachMeter();
         releaseTabShare();
       }
       const code = apiErrorCode(err);
@@ -1143,7 +1184,10 @@ export default function TrialSonioxXWorkspace() {
       startingRef.current = false;
     }
   }, [
+    attachMeter,
     closeBillingSession,
+    detachMeter,
+    ensureMeterContext,
     getTokenMut,
     langA,
     langB,
@@ -1163,6 +1207,7 @@ export default function TrialSonioxXWorkspace() {
   ]);
 
   const handleStartTabAudio = async () => {
+    ensureMeterContext();
     const epoch = tabShareEpochRef.current;
     setSessionError(null);
     setPickingTab(true);
@@ -1192,6 +1237,7 @@ export default function TrialSonioxXWorkspace() {
   };
 
   const handleToggle = () => {
+    ensureMeterContext();
     if (recording || starting || pickingTab) {
       void stopLive();
       return;
@@ -1879,7 +1925,7 @@ export default function TrialSonioxXWorkspace() {
               </button>
             </div>
             <div className="w-16 sm:w-24 shrink-0 order-2 sm:order-3 sm:ml-auto">
-              <LiveAudioMeter stream={meterStream} />
+              <LiveAudioMeter meter={meterHandle} />
             </div>
             {inputMode === "mic" && (
               <div className="w-full min-w-[220px] sm:flex-1 sm:min-w-[240px] sm:max-w-sm order-3 sm:order-2">
