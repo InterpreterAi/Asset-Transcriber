@@ -774,6 +774,7 @@ export default function TrialSonioxXWorkspace() {
       await fetch("/api/transcription/session/stop", {
         method: "POST",
         credentials: "include",
+        keepalive: true,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...presenceFields(sid), durationSeconds }),
       });
@@ -888,6 +889,26 @@ export default function TrialSonioxXWorkspace() {
     if (!sessionIdRef.current) return;
     void closeBillingSession();
   }, [state, reconnecting, closeBillingSession, releaseTabShare, stopOwnedMic]);
+
+  useEffect(() => {
+    const closeOnLeave = () => {
+      const sid = sessionIdRef.current;
+      if (!sid) return;
+      const startedAt = startTimeRef.current;
+      const durationSeconds = startedAt
+        ? Math.max(0, Math.floor((Date.now() - startedAt) / 1000))
+        : 0;
+      void fetch("/api/transcription/session/stop", {
+        method: "POST",
+        credentials: "include",
+        keepalive: true,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...presenceFields(sid), durationSeconds }),
+      });
+    };
+    window.addEventListener("pagehide", closeOnLeave);
+    return () => window.removeEventListener("pagehide", closeOnLeave);
+  }, []);
 
   useEffect(() => {
     return () => {

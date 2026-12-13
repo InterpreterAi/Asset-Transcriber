@@ -424,6 +424,24 @@ async function closeOpenSessionWithBillingIfNeeded(
   if (!openRow) {
     return { closed: false, minutesUsed: 0 };
   }
+  // Drop the row from the admin live board before billing math. A slow credit
+  // update must not leave a stopped Soniox X session looking live.
+  const closedNow = await db
+    .update(sessionsTable)
+    .set({ endedAt: new Date() })
+    .where(
+      and(
+        eq(sessionsTable.id, sessionId),
+        eq(sessionsTable.userId, userId),
+        isNull(sessionsTable.endedAt),
+      ),
+    )
+    .returning({ id: sessionsTable.id });
+  if (!closedNow.length) {
+    return { closed: false, minutesUsed: 0 };
+  }
+  sessionStore.delete(sessionId);
+
   // A Stop that reports 0 must not erase audio or activity already saved.
   // Trial calls often stop that way and were then missing from the log.
   const measuredSeconds = computeBillableSecondsFromSessionRow({
@@ -461,10 +479,9 @@ async function closeOpenSessionWithBillingIfNeeded(
   const minutesUsed = creditSeconds / 60;
   const sonioxCost = +(minutesUsed * SONIOX_COST_PER_MIN).toFixed(6);
 
-  const updated = await db
+  await db
     .update(sessionsTable)
     .set({
-      endedAt:               new Date(),
       durationSeconds:       creditSeconds,
       audioSecondsProcessed: creditSeconds,
       sonioxCost:            String(sonioxCost),
@@ -472,18 +489,7 @@ async function closeOpenSessionWithBillingIfNeeded(
       hetznerMtManualLane:   null,
       hetznerMtAssignedLane: null,
     })
-    .where(
-      and(
-        eq(sessionsTable.id, sessionId),
-        eq(sessionsTable.userId, userId),
-        isNull(sessionsTable.endedAt),
-      ),
-    )
-    .returning({ id: sessionsTable.id });
-
-  if (!updated.length) {
-    return { closed: false, minutesUsed: 0 };
-  }
+    .where(and(eq(sessionsTable.id, sessionId), eq(sessionsTable.userId, userId)));
 
   const [stoppedRow] = await db
     .select({
@@ -505,8 +511,6 @@ async function closeOpenSessionWithBillingIfNeeded(
       translationCostUsd: Number(stoppedRow.translationCost ?? 0),
     });
   }
-
-  sessionStore.delete(sessionId);
 
   const user = await getUserWithResetCheck(userId);
   if (!user) {
@@ -760,9 +764,9 @@ const PROCESS_BOOT_MS = Date.now();
 const PRE_BOOT_KEEP_MS = 6 * 60 * 60 * 1000;
 
 // ── Stale session cleanup ───────────────────────────────────────────────────
-// Closes sessions whose lastActivityAt is older than STALE_SESSION_MS, except
-// rows that began before this process (deploy). Closing those on boot hid live
-// interpreters from admin while they were still talking.
+// Closes sessions whose last heartbeat is older than STALE_SESSION_MS, except
+// rows that began before this process (deploy). Runs often so a Stop that
+// never reached the server drops off the admin board within about a minute.
 async function sweepStaleSessions(): Promise<void> {
   try {
     const now = Date.now();
@@ -800,7 +804,7 @@ async function sweepStaleSessions(): Promise<void> {
     logger.error({ err }, "Stale session sweep failed");
   }
 }
-setInterval(sweepStaleSessions, 5 * 60_000); // every 5 minutes
+setInterval(sweepStaleSessions, 15_000);
 
 // STREAMING_FRAGMENT_RULES removed — this route always treats the user message as one continuous transcript block.
 
@@ -1563,7 +1567,7 @@ router.post("/session/heartbeat", async (req, res) => {
       lastActivityAt: new Date(),
       audioSecondsProcessed: sql`GREATEST(COALESCE(${sessionsTable.audioSecondsProcessed}, 0), ${audioSeconds})`,
     })
-    .where(eq(sessionsTable.id, sessionId));
+    .where(and(eq(sessionsTable.id, sessionId), isNull(sessionsTable.endedAt)));
 
   void touchActivity(userId);
 
