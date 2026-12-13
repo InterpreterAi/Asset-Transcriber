@@ -700,6 +700,11 @@ function trimContextToLimit(
   while (!fits(ctx, limit) && (ctx.terms?.length ?? 0) > buildInterpreterIntroTerms(langA, langB).length) {
     ctx.terms!.pop();
   }
+  // Personal terms stay ahead of the pack, but they cannot exceed the cap.
+  // Soniox rejects the whole context past 10,000 characters and the call never starts.
+  while (!fits(ctx, limit) && (ctx.translation_terms?.length ?? 0) > 0) {
+    ctx.translation_terms!.pop();
+  }
   if (ctx.translation_terms && ctx.translation_terms.length === 0) delete ctx.translation_terms;
 }
 
@@ -843,8 +848,9 @@ const EN_AR_EXTRA_TERMS: GlossaryTerm[] = [
 ];
 
 /**
- * English↔Arabic only. Personal glossary first (never trimmed), then فصحى phrase
- * pins, then common words in both directions. A source is sent once.
+ * English↔Arabic only. Personal glossary first, then فصحى phrase pins, then
+ * common words in both directions. A source is sent once. Every addition stops
+ * at the safe cap so a long personal list cannot make Soniox reject the session.
  */
 function mergeEnglishArabicLeanContext(args: {
   dialect: SonioxStartContext;
@@ -875,7 +881,7 @@ function mergeEnglishArabicLeanContext(args: {
     for (const t of fresh) sources.add(t.source.trim().toLowerCase());
   };
 
-  for (const t of args.userTerms) tryAdd([t], Number.POSITIVE_INFINITY);
+  for (const t of args.userTerms) tryAdd([t], SONIOX_X_CONTEXT_SAFE_CHARS);
   for (const t of phraseTerms) tryAdd([t], SONIOX_X_CONTEXT_SAFE_CHARS);
 
   const byEnglish = new Map<string, number>();

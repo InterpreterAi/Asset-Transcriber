@@ -439,4 +439,55 @@ describe("interpreter glossary", () => {
       }
     }
   });
+
+  it("fits a long personal glossary under the Soniox cap and keeps the earliest terms", () => {
+    const huge = Array.from({ length: 400 }, (_, i) => ({
+      source: `ClinicTerm${String(i).padStart(3, "0")}`,
+      target: `ترجمةعيادة${String(i).padStart(3, "0")}طولإضافي`,
+    }));
+    const cases = [
+      ["en", "ar", SONIOX_X_CONTEXT_SAFE_CHARS],
+      ["en", "es", SONIOX_X_CONTEXT_SAFE_CHARS],
+      ["en", "ja", SONIOX_X_JA_CONTEXT_SAFE_CHARS],
+    ] as const;
+    for (const [a, b, limit] of cases) {
+      const pack = packTermsForPair(a, b);
+      const ctx = mergeSonioxXInterpreterContext({
+        dialect: buildStableDialectContext(a, b),
+        packTerms: pack.translationTerms,
+        packPins: pack.recognitionPins,
+        packLines: pack.glossaryLines,
+        userTerms: huge,
+        langA: a,
+        langB: b,
+      });
+      const n = JSON.stringify(ctx).length;
+      expect(n, `${a}-${b} ${n}`).toBeLessThanOrEqual(limit);
+      expect(n, `${a}-${b} empty`).toBeGreaterThan(500);
+      expect(ctx.translation_terms?.some((t) => t.source === "ClinicTerm000"), `${a}-${b} first`).toBe(true);
+      expect(ctx.translation_terms?.some((t) => t.source === "ClinicTerm399"), `${a}-${b} last`).toBe(false);
+    }
+  });
+
+  it("keeps the English-Arabic built-in list when the personal glossary still fits", () => {
+    const modest = Array.from({ length: 8 }, (_, i) => ({
+      source: `Ward${i}`,
+      target: `جناح${i}`,
+    }));
+    const pack = packTermsForPair("en", "ar");
+    const ctx = mergeSonioxXInterpreterContext({
+      dialect: buildStableDialectContext("en", "ar"),
+      packTerms: pack.translationTerms,
+      packPins: pack.recognitionPins,
+      packLines: pack.glossaryLines,
+      userTerms: modest,
+      langA: "en",
+      langB: "ar",
+    });
+    expect(JSON.stringify(ctx).length).toBeLessThanOrEqual(SONIOX_X_CONTEXT_SAFE_CHARS);
+    expect(ctx.translation_terms?.slice(0, 8)).toEqual(modest);
+    for (const en of ["SNAP", "MRI", "I will come", "appointment"]) {
+      expect(ctx.translation_terms?.some((t) => t.source.toLowerCase() === en.toLowerCase()), en).toBe(true);
+    }
+  });
 });
