@@ -7,6 +7,7 @@
  * - informal English rendered as dialect Arabic instead of فصحى
  */
 
+import { applySpokenCallFixes } from "@/lib/call-meaning-fixes";
 import { lockArabicTranslationToMsa } from "./lock-arabic-translation-msa";
 
 function lettersOnly(s: string): string {
@@ -146,6 +147,7 @@ export function applyFaithfulMeaningFixes(original: string, translation: string)
   if (/[\u0600-\u06FF]/.test(out)) out = lockArabicTranslationToMsa(out);
   // After فصحى, so arrival wording is not rewritten back into النشوة.
   out = lockComeVersusCum(original, out);
+  out = applySpokenCallFixes(original, out);
   return out;
 }
 

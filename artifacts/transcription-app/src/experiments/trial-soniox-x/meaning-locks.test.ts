@@ -58,6 +58,10 @@ describe("applyFaithfulMeaningFixes", () => {
     expect(out).not.toMatch(/النشوة/);
   });
 
+  it("does not write Oh as a hesitation", () => {
+    expect(applyFaithfulMeaningFixes("Oh, okay.", "آه، حسنًا.")).toBe("أوه، حسنًا.");
+  });
+
   it("keeps cum as النشوة when the translation guessed arrival", () => {
     expect(applyFaithfulMeaningFixes("cum", "سأأتي")).toBe("النشوة");
   });

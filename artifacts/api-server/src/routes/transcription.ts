@@ -8,6 +8,7 @@ import {
 } from "../lib/hetzner-mt-db-routing.js";
 import { HetznerTrialRoutingBlockedError } from "../lib/hetzner-slot-allocator.js";
 import { repairEnglishDomainLeaksInTranslation } from "../lib/english-domain-leak-repair.js";
+import { applySpokenCallFixes } from "../../../transcription-app/src/lib/call-meaning-fixes.ts";
 import { diagnoseEnglishLeakageInTranslation } from "../lib/morsy-urgent-launch-translation-diag.js";
 import { fetchGlobalTermMemoryHints } from "../lib/global-interpreter-term-memory.js";
 import { db, usersTable, sessionsTable, glossaryEntriesTable, referralsTable, type User } from "@workspace/db";
@@ -836,7 +837,8 @@ const ARABIC_EN_INTERPRETER_RULES =
   `- Medical/clinical terms (procedures, diseases, tests, anatomy — e.g. colonoscopy, biopsy, MRI, diabetes): use established Arabic medical terminology in Arabic script. Do NOT leave such words in English Latin letters unless the speaker cites a specific proprietary drug or device brand.\n` +
   `- Legal/court and insurance/claims English (hearings, liability, deductible, policy, settlement, etc.): use established Arabic legal/insurance terminology in Arabic script — not English insertions.\n` +
   `- Punctuation: use Arabic comma ، where a short pause fits; end each sentence with a single . or ؟ as appropriate. No duplicate sentence marks; no punctuation-only starts.\n` +
-  `- Preserve every digit of IDs and numbers exactly as spoken.\n\n`;
+  `- Preserve every digit of IDs and numbers exactly as spoken.\n` +
+  `- Hesitations: write آه or أم، only when the English contains uh, um, hmm, or mm. Oh is أوه, never آه. Ouch is آخ. Do not add a hesitation for a pause, a breath, or the word Oh.\n\n`;
 
 /**
  * Arabic (any dialect) → English: Maghrebi dialects are especially distinct from MSA —
@@ -849,7 +851,9 @@ const ARABIC_TO_EN_DIALECT_RULES =
   `- Output clear professional international English only — never leave Arabic words, dialect particles, or romanized Arabic in the English column.\n` +
   `- Translate EVERY word and clause; no omissions, truncated words, missing letters inside English words, dropped negations, or skipped questions/tags.\n` +
   `- Preserve numbers, names, and IDs exactly. Do not “correct” dialect into MSA in the English meaning — convey what was said.\n` +
-  `- Moroccan / Algerian / Tunisian must still become exact English (واش → is/are/do…?, بزاف → a lot / very, كيفاش → how, علاش → why, دابا/توا → now, صافي → okay / that's it, باش → so that / in order to).\n\n`;
+  `- Moroccan / Algerian / Tunisian must still become exact English (واش → is/are/do…?, بزاف → a lot / very, كيفاش → how, علاش → why, دابا/توا → now, صافي → okay / that's it, باش → so that / in order to).\n` +
+  `- Hesitations: write uh, um, or mm only when the Arabic contains that hesitation. Do not add one for a pause. أهلا وسهلا is Hello, not "you're welcome".\n` +
+  `- False friends: طقم (teeth) is a denture, never a socket. In dentistry عرق is the nerve, not sweat. ما فطراتش means did not eat breakfast, not "did not break". A bill على البيت arrived at home; it is not a bill for the house. Keep the verb's subject: فحصتها is "she examined her", not "I examined".\n\n`;
 
 /** Any non-English source → English target (en is always one side of the pair in your product). */
 const NON_EN_TO_EN_INTERPRETER_RULES =
@@ -1166,9 +1170,11 @@ function postProcessTranslatedText(
   text: string,
   sourceBase: string,
   targetBase: string,
+  sourceText?: string,
 ): string {
   let t = stripStrayLatinAuxiliaryTokens(text, sourceBase, targetBase);
   t = lockTranslationToOfficialRegister(t, targetBase);
+  if (sourceText?.trim()) t = applySpokenCallFixes(sourceText, t);
   if (targetBase === "en") t = polishEnglishInterpreterOutput(t);
   return t;
 }
@@ -1191,9 +1197,11 @@ async function finalizeTranslationOutput(
     skipLeakRepair?: boolean;
     /** When set with `skipLeakRepair`, run only {@link applyArabicStaticLeakReplacements} for EN→AR (no Hetzner calls). */
     lightweightArabicStaticLeakPass?: boolean;
+    /** Spoken utterance, so a hesitation is kept only when it was said. */
+    sourceText?: string;
   },
 ): Promise<string> {
-  let t = postProcessTranslatedText(restoredRaw, srcCode, tgtCode);
+  let t = postProcessTranslatedText(restoredRaw, srcCode, tgtCode, opts?.sourceText);
   if (!opts?.skipLeakRepair) {
     t = await repairEnglishDomainLeaksInTranslation(t, srcCode, tgtCode, tgtLangBcp47, opts);
   } else if (
@@ -2489,7 +2497,7 @@ router.post("/translate", requireAuth, async (req, res) => {
         "POST /translate trial-hetzner clean",
       );
       res.json({
-        translated: clean.text,
+        translated: applySpokenCallFixes(text, clean.text),
         appliedGlossaryTerms: [],
         translationEngine: "hetzner",
       });
@@ -2664,9 +2672,10 @@ router.post("/translate", requireAuth, async (req, res) => {
       let restored = restoredFromRaw(raw);
       let translated = await finalizeTranslationOutput(restored, srcCode, tgtCode, tgtLangResolved, {
         skipLeakRepair: true,
+        sourceText: text,
       });
       if (!translated.trim() && restored.trim()) {
-        translated = postProcessTranslatedText(restored, srcCode, tgtCode);
+        translated = postProcessTranslatedText(restored, srcCode, tgtCode, text);
         if (tgtCode === "ar") translated = polishArabicTranslationOutput(translated);
       }
       // Retry masked segment once (transient MT failure); then last resort unmasked phrase (placeholders may not round-trip).
@@ -2699,9 +2708,10 @@ router.post("/translate", requireAuth, async (req, res) => {
         restored = restoredFromRaw(raw);
         translated = await finalizeTranslationOutput(restored, srcCode, tgtCode, tgtLangResolved, {
           skipLeakRepair: true,
+          sourceText: text,
         });
         if (!translated.trim() && restored.trim()) {
-          translated = postProcessTranslatedText(restored, srcCode, tgtCode);
+          translated = postProcessTranslatedText(restored, srcCode, tgtCode, text);
           if (tgtCode === "ar") translated = polishArabicTranslationOutput(translated);
         }
       }
@@ -3090,6 +3100,7 @@ router.post("/translate", requireAuth, async (req, res) => {
         interim: !isFinalSegment,
         skipLeakRepair: skipLeakRepairForOpenAi,
         lightweightArabicStaticLeakPass: skipLeakRepairForOpenAi,
+        sourceText: text,
       }),
     };
 
@@ -3131,6 +3142,7 @@ router.post("/translate", requireAuth, async (req, res) => {
           interim: !isFinalSegment,
           skipLeakRepair: skipLeakRepairForOpenAi,
           lightweightArabicStaticLeakPass: skipLeakRepairForOpenAi,
+          sourceText: text,
         },
       );
       const incompleteFirst = translationProbablyIncomplete(
@@ -3180,6 +3192,7 @@ router.post("/translate", requireAuth, async (req, res) => {
         {
           skipLeakRepair: skipLeakRepairForOpenAi,
           lightweightArabicStaticLeakPass: skipLeakRepairForOpenAi,
+          sourceText: text,
         },
       );
       if (refusalRetryRestored && !translationNeedsStrictInterpreterRetry(refusalRetryRestored, text)) {
@@ -3209,6 +3222,7 @@ router.post("/translate", requireAuth, async (req, res) => {
           {
             skipLeakRepair: skipLeakRepairForOpenAi,
             lightweightArabicStaticLeakPass: skipLeakRepairForOpenAi,
+            sourceText: text,
           },
         );
         if (refusalRetry2Restored && !translationNeedsStrictInterpreterRetry(refusalRetry2Restored, text)) {
@@ -3251,6 +3265,7 @@ router.post("/translate", requireAuth, async (req, res) => {
         {
           skipLeakRepair: skipLeakRepairForOpenAi,
           lightweightArabicStaticLeakPass: skipLeakRepairForOpenAi,
+          sourceText: text,
         },
       );
 
