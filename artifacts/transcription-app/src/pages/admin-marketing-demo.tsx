@@ -22,6 +22,10 @@ import {
   ArrowLeft,
 } from "lucide-react";
 import { useTranscription } from "@/hooks/use-transcription";
+import {
+  isAdminTranscriptDownloadOwner,
+  setAdminTranscriptDownloadOwner,
+} from "@/lib/admin-session-transcript-download";
 import { GlossaryPanel } from "@/components/GlossaryPanel";
 import { loginUrlForReturnTo } from "@/lib/auth-redirect";
 import { goBackOr } from "@/lib/url-page-state";
@@ -224,7 +228,8 @@ export default function AdminMarketingDemo() {
   }, [me]);
 
   // Always Soniox STT + Soniox chunk-v2 translation for marketing videos (isolated from admin DB plan).
-  const transcription = useTranscription(me?.isAdmin ?? false, {
+  setAdminTranscriptDownloadOwner(me);
+  const transcription = useTranscription(isAdminTranscriptDownloadOwner(me), {
     translationEnabled: true,
     translationUiMode: "upsell",
     planType: DEMO_CHUNK_V2_PLAN,

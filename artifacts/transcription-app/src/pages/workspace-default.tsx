@@ -23,7 +23,11 @@ import {
 } from "@/experiments/basic-morsy-urgent/translationStackMode";
 import { loginUrlForReturnTo } from "@/lib/auth-redirect";
 import { presenceFields } from "@/lib/session-presence";
-import { flushAdminSessionTranscriptDownload } from "@/lib/admin-session-transcript-download";
+import {
+  flushAdminSessionTranscriptDownload,
+  isAdminTranscriptDownloadOwner,
+  setAdminTranscriptDownloadOwner,
+} from "@/lib/admin-session-transcript-download";
 import { captureTabAudio, isFirefoxBrowser, isGetDisplayMediaCancel } from "@/lib/capture-tab-audio";
 import { closeQueryPanel, useUrlEnumState } from "@/lib/url-page-state";
 import { useSessionHeartbeat } from "@/hooks/use-session-heartbeat";
@@ -316,7 +320,9 @@ export default function WorkspaceDefault() {
     });
   }, [user?.id, segmentBoundaryGuardsEffective]);
 
-  const transcription = useTranscription(user?.isAdmin ?? false, {
+  setAdminTranscriptDownloadOwner(user);
+  const ownerTranscriptDownload = isAdminTranscriptDownloadOwner(user);
+  const transcription = useTranscription(ownerTranscriptDownload, {
     translationEnabled: (user?.translationEnabled ?? true) || isMorsyUrgentWorkspace,
     translationUiMode: pt === "morsy-urgent" ? "hidden" : "upsell",
     planType: user?.planType ?? "",
@@ -1067,12 +1073,12 @@ export default function WorkspaceDefault() {
       setTimeout(() => setClearedForPrivacy(false), 4000);
     } else if (inputMode === "tab") {
       setClearedForPrivacy(false);
-      if (user?.isAdmin) flushAdminSessionTranscriptDownload();
+      if (ownerTranscriptDownload) flushAdminSessionTranscriptDownload();
       void handleStartTabAudio();
     } else {
       setClearedForPrivacy(false);
       tabTitleRef.current = null;
-      if (user?.isAdmin) flushAdminSessionTranscriptDownload();
+      if (ownerTranscriptDownload) flushAdminSessionTranscriptDownload();
       transcription.start(selectedDeviceId);
     }
   };

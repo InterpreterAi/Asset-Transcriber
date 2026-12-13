@@ -68,6 +68,8 @@ import { applyFaithfulMeaningFixes } from "./meaning-locks";
 import { langDir, attachNonFinalRows, rowsFromSonioxTokens, snapshotLinesFromSonioxXRows, stripeClassesForRows, type SonioxXRow } from "./rows-from-tokens";
 import {
   flushAdminSessionTranscriptDownload,
+  isAdminTranscriptDownloadOwner,
+  setAdminTranscriptDownloadOwner,
   stageAdminSessionTranscript,
 } from "@/lib/admin-session-transcript-download";
 import { BidiText } from "./BidiText";
@@ -422,6 +424,10 @@ export default function TrialSonioxXWorkspace() {
     if (meUser) setCachedUser(meUser);
   }, [meUser]);
   const user = meUser ?? cachedUser;
+  setAdminTranscriptDownloadOwner(user);
+  const ownerTranscriptDownload = isAdminTranscriptDownloadOwner(user);
+  const ownerTranscriptDownloadRef = useRef(ownerTranscriptDownload);
+  ownerTranscriptDownloadRef.current = ownerTranscriptDownload;
   const account = useWorkspaceAccount(
     user
       ? {
@@ -833,7 +839,7 @@ export default function TrialSonioxXWorkspace() {
     // leave the transcript on screen. Manual Stop always wipes (privacy).
     const keepTranscript = reason !== "manual" && isAdminRef.current;
     const hadLiveWork = sessionIdRef.current != null;
-    if (isAdminRef.current) {
+    if (ownerTranscriptDownloadRef.current) {
       const { transcriptLines, translationLines } = snapshotLinesFromSonioxXRows(rowsRef.current);
       stageAdminSessionTranscript({
         sessionId: sessionIdRef.current,
@@ -1058,7 +1064,7 @@ export default function TrialSonioxXWorkspace() {
 
   const startLive = useCallback(async (providedStream?: MediaStream, shareEpoch?: number) => {
     ensureMeterContext();
-    if (isAdminRef.current) flushAdminSessionTranscriptDownload();
+    if (ownerTranscriptDownloadRef.current) flushAdminSessionTranscriptDownload();
     const shareStale = () => shareEpoch != null && tabShareEpochRef.current !== shareEpoch;
     if (shareStale()) {
       providedStream?.getTracks().forEach((t) => t.stop());
@@ -1243,7 +1249,7 @@ export default function TrialSonioxXWorkspace() {
       return;
     }
     if (user && sonioxXDailyCapExhausted(user)) return;
-    if (isAdminRef.current) flushAdminSessionTranscriptDownload();
+    if (ownerTranscriptDownload) flushAdminSessionTranscriptDownload();
     if (inputMode === "tab") {
       void handleStartTabAudio();
       return;
