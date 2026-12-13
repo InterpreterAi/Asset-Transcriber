@@ -403,8 +403,42 @@ async function closeOpenSessionWithBillingIfNeeded(
 ): Promise<{ closed: boolean; minutesUsed: number }> {
   const rawSeconds = Math.min(Math.max(0, Math.floor(Number(durationSecondsRaw) || 0)), MAX_SESSION_AUDIO_SECONDS);
 
+  const [openRow] = await db
+    .select({
+      startedAt: sessionsTable.startedAt,
+      durationSeconds: sessionsTable.durationSeconds,
+      audioSecondsProcessed: sessionsTable.audioSecondsProcessed,
+      lastActivityAt: sessionsTable.lastActivityAt,
+      translationTokens: sessionsTable.translationTokens,
+    })
+    .from(sessionsTable)
+    .where(
+      and(
+        eq(sessionsTable.id, sessionId),
+        eq(sessionsTable.userId, userId),
+        isNull(sessionsTable.endedAt),
+      ),
+    )
+    .limit(1);
+  if (!openRow) {
+    return { closed: false, minutesUsed: 0 };
+  }
+  // A Stop that reports 0 must not erase audio or activity already saved.
+  // Trial calls often stop that way and were then missing from the log.
+  const measuredSeconds = computeBillableSecondsFromSessionRow({
+    startedAt: openRow.startedAt,
+    durationSeconds: openRow.durationSeconds,
+    audioSecondsProcessed: openRow.audioSecondsProcessed,
+    lastActivityAt: openRow.lastActivityAt,
+    translationTokens: openRow.translationTokens,
+  });
+  const rawOrMeasured = Math.min(
+    MAX_SESSION_AUDIO_SECONDS,
+    Math.max(rawSeconds, measuredSeconds),
+  );
+
   const userForCap = await getUserWithResetCheck(userId);
-  let creditSeconds = rawSeconds;
+  let creditSeconds = rawOrMeasured;
   if (userForCap) {
     const cap = Number(userForCap.dailyLimitMinutes);
     const used = Number(userForCap.minutesUsedToday);

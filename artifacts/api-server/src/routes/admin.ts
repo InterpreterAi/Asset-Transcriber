@@ -220,7 +220,7 @@ async function buildPaidSubscriberReport(opts: {
       planType: usersTable.planType,
       createdAt: usersTable.createdAt,
       minutes: sql<number>`COALESCE(SUM((${sql.raw(effectiveSessionSecondsSqlAliasS())})), 0) / 60.0`,
-      sessions: sql<number>`COUNT(*) FILTER (WHERE (${sql.raw(effectiveSessionSecondsSqlAliasS())}) > 0)::int`,
+      sessions: sql<number>`COUNT(*)::int`,
     })
     .from(sql`sessions s`)
     .innerJoin(usersTable, sql`s.user_id = ${usersTable.id}`)
@@ -228,8 +228,7 @@ async function buildPaidSubscriberReport(opts: {
       sql`s.started_at >= ${rangeStart}`,
       sql`s.started_at < ${rangeEndExclusive}`,
     ))
-    .groupBy(usersTable.id, usersTable.username, usersTable.email, usersTable.planType, usersTable.createdAt)
-    .having(sql`COALESCE(SUM((${sql.raw(effectiveSessionSecondsSqlAliasS())})), 0) > 0`);
+    .groupBy(usersTable.id, usersTable.username, usersTable.email, usersTable.planType, usersTable.createdAt);
 
   const users = usageRows.map((u) => {
     const minutesUsed = Math.max(0, Number(u.minutes) || 0);
@@ -1080,7 +1079,7 @@ router.get("/users", requireAdmin, async (_req, res) => {
       userId: sessionsTable.userId,
       totalMinutes: sql<number>`
         COALESCE(SUM(${effectiveSessionSecondsSql()}), 0) / 60.0`,
-      sessionCount: sql<number>`COUNT(*) FILTER (WHERE (${effectiveSessionSecondsSql()}) > 0)::int`,
+      sessionCount: sql<number>`COUNT(*)::int`,
     })
       .from(sessionsTable)
       .groupBy(sessionsTable.userId),
@@ -1664,14 +1663,11 @@ router.get("/stats", requireAdmin, async (_req, res) => {
         sql`(${sql.raw(effectiveSessionSecondsSqlAliasS())}) > 0`,
       )),
 
-    // Session count today — all users (since midnight America/New_York).
+    // Session count today — every opened session, every plan, including a trial that saved 0 minutes.
     db.select({ count: sql<number>`COUNT(*)` })
       .from(sql`sessions s`)
       .innerJoin(usersTable, sql`s.user_id = ${usersTable.id}`)
-      .where(and(
-        sql`s.started_at >= ${startOfToday}`,
-        sql`(${sql.raw(effectiveSessionSecondsSqlAliasS())}) > 0`,
-      )),
+      .where(sql`s.started_at >= ${startOfToday}`),
 
     // Paying (non-trial) users, including admins on a paid plan.
     db.select({ count: sql<number>`COUNT(*)` })
@@ -1683,14 +1679,11 @@ router.get("/stats", requireAdmin, async (_req, res) => {
       .from(usersTable)
       .where(inArray(usersTable.planType, [...TRIAL_LIKE_PLAN_TYPES])),
 
-    // Sessions today — all accounts (pairs with costTodayRow for cost/session)
+    // Sessions today — every opened session on every plan (pairs with costTodayRow for cost/session)
     db.select({ count: sql<number>`COUNT(*)` })
       .from(sql`sessions s`)
       .innerJoin(usersTable, sql`s.user_id = ${usersTable.id}`)
-      .where(and(
-        sql`s.started_at >= ${startOfToday}`,
-        sql`(${sql.raw(effectiveSessionSecondsSqlAliasS())}) > 0`,
-      )),
+      .where(sql`s.started_at >= ${startOfToday}`),
 
     // All registered users (admins + customers) — headline "Total Users"
     db.select({ count: sql<number>`COUNT(*)` }).from(usersTable),
@@ -1714,10 +1707,7 @@ router.get("/stats", requireAdmin, async (_req, res) => {
     })
       .from(sql`sessions s`)
       .innerJoin(usersTable, sql`s.user_id = ${usersTable.id}`)
-      .where(and(
-        sql`s.started_at >= ${startOfToday}`,
-        sql`(${sql.raw(effectiveSessionSecondsSqlAliasS())}) > 0`,
-      ))
+      .where(sql`s.started_at >= ${startOfToday}`)
       .groupBy(sql`
         CASE
           WHEN LOWER(${usersTable.planType}) IN ('trial-openai', 'basic-hetzner', 'professional-libre', 'trial-soniox-x', 'trial-hetzner', 'starter-soniox-x', 'basic-soniox-x', 'professional-soniox-x') THEN 'soniox'
@@ -1890,17 +1880,14 @@ router.get("/analytics", requireAdmin, async (_req, res) => {
       .groupBy(sql`DATE_TRUNC('day', timezone('America/New_York', ${usersTable.createdAt}))`)
       .orderBy(sql`DATE_TRUNC('day', timezone('America/New_York', ${usersTable.createdAt}))`),
 
-    // Daily active users — unique users with a real session each day, last 14 days (admins included)
+    // Daily active users — unique users who opened a session that day, every plan (admins included)
     db.select({
       day:   sql<string>`TO_CHAR(DATE_TRUNC('day', timezone('America/New_York', s.started_at)), 'YYYY-MM-DD')`,
       count: sql<number>`COUNT(DISTINCT s.user_id)`,
     })
       .from(sql`sessions s`)
       .innerJoin(usersTable, sql`s.user_id = ${usersTable.id}`)
-      .where(and(
-        sql`s.started_at >= ${fourteenAgo}`,
-        sql`(${sql.raw(effectiveSessionSecondsSqlAliasS())}) > 0`,
-      ))
+      .where(sql`s.started_at >= ${fourteenAgo}`)
       .groupBy(sql`DATE_TRUNC('day', timezone('America/New_York', s.started_at))`)
       .orderBy(sql`DATE_TRUNC('day', timezone('America/New_York', s.started_at))`),
 
@@ -1925,10 +1912,7 @@ router.get("/analytics", requireAdmin, async (_req, res) => {
     })
       .from(sql`sessions s`)
       .innerJoin(usersTable, sql`s.user_id = ${usersTable.id}`)
-      .where(and(
-        sql`s.started_at >= ${todayStartNy}`,
-        sql`(${sql.raw(effectiveSessionSecondsSqlAliasS())}) > 0`,
-      )),
+      .where(sql`s.started_at >= ${todayStartNy}`),
 
     // Minutes transcribed this month — every account, including admins. Same seconds as today.
     db.select({
@@ -2196,7 +2180,6 @@ router.get("/analytics/extended", requireAdmin, async (req, res) => {
   const rangeWhere = and(
     sql`s.started_at >= ${rangeStart}`,
     rangeEndExclusive ? sql`s.started_at < ${rangeEndExclusive}` : sql`TRUE`,
-    sql`(${sql.raw(effectiveSessionSecondsSqlAliasS())}) > 0`,
   );
 
   const [costRows, activeRows, trialRows] = await Promise.all([
@@ -2261,12 +2244,6 @@ ${sql.raw(effectiveSessionSecondsSqlAliasS())}
         inArray(usersTable.planType, [...TRIAL_LIKE_PLAN_TYPES]),
       ))
       .groupBy(usersTable.id, usersTable.username, usersTable.dailyLimitMinutes)
-      .having(sql`COALESCE(
-          SUM(
-${sql.raw(effectiveSessionSecondsSqlAliasS())}
-          ),
-          0
-        ) > 0`)
       .orderBy(desc(sql`COALESCE(
           SUM(
 ${sql.raw(effectiveSessionSecondsSqlAliasS())}
