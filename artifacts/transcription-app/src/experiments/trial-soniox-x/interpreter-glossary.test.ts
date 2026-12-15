@@ -43,7 +43,7 @@ describe("interpreter glossary", () => {
     expect(JSON.stringify(ctx).length).toBeLessThanOrEqual(SONIOX_X_CONTEXT_SAFE_CHARS);
     expect(ctx.translation_terms?.some((t) => t.source === "MRI")).toBe(true);
     expect(ctx.translation_terms?.some((t) => t.target === "MRI")).toBe(true);
-    expect(ctx.terms?.some((t) => /you're through/i.test(t))).toBe(false);
+    expect(ctx.terms).toBeUndefined();
     expect(ctx.general?.some((kv) => kv.key === "call_opening")).toBe(false);
     expect(JSON.stringify(ctx.general)).not.toMatch(/thank you for calling/i);
     expect(ctx.general?.find((kv) => kv.key === "domain")?.value).toMatch(/Telephone and video interpreting/i);
@@ -106,13 +106,9 @@ describe("interpreter glossary", () => {
     const sources = (ctx.translation_terms ?? []).map((t) => t.source.toLowerCase());
     expect(new Set(sources).size).toBe(sources.length);
 
-    const arabicTerms = (ctx.terms ?? []).filter((t) => /[\u0600-\u06FF]/.test(t));
-    expect(arabicTerms.length).toBeGreaterThanOrEqual(70);
-    expect(new Set(arabicTerms).size).toBe(arabicTerms.length);
-    for (const w of ["بزاف", "شلون", "ازاي", "قديش", "هسه", "واش", "زول", "مدري", "باهي", "هلبا", "دحين", "ذلحين"]) {
-      expect(arabicTerms, w).toContain(w);
-    }
-    expect(ctx.terms?.some((t) => /you're through/i.test(t))).toBe(false);
+    expect(ctx.terms).toBeUndefined();
+    expect(ctx.text).toBeUndefined();
+    expect(JSON.stringify(ctx.general)).not.toMatch(/[!?]|الفصحى|exactly/);
     expect(JSON.stringify(ctx)).not.toMatch(/thank you for calling/i);
     expect((ctx.terms ?? []).some((t) => /^[A-Z]{2,8}$/.test(t))).toBe(false);
 
@@ -189,8 +185,9 @@ describe("interpreter glossary", () => {
       langB: "pt",
     });
     const n = JSON.stringify(ctx).length;
-    expect(n).toBeGreaterThan(7_500);
     expect(n).toBeLessThanOrEqual(SONIOX_X_CONTEXT_SAFE_CHARS);
+    expect(ctx.terms).toBeUndefined();
+    expect(ctx.text).toBeUndefined();
     for (const en of ["CPR", "MRI", "Immigration status", "Car insurance"] as const) {
       const ok =
         ctx.translation_terms?.some((t) => t.source === en) || (ctx.text ?? "").includes(`${en}=`);
@@ -211,8 +208,9 @@ describe("interpreter glossary", () => {
       langB: "es",
     });
     const n = JSON.stringify(ctx).length;
-    expect(n).toBeGreaterThan(7_500);
     expect(n).toBeLessThanOrEqual(SONIOX_X_CONTEXT_SAFE_CHARS);
+    expect(ctx.terms).toBeUndefined();
+    expect(ctx.text).toBeUndefined();
     for (const en of ["CPR", "MRI", "Sonogram"] as const) {
       const ok =
         ctx.translation_terms?.some((t) => t.source === en) || (ctx.text ?? "").includes(`${en}=`);
@@ -221,7 +219,7 @@ describe("interpreter glossary", () => {
     const sono = ctx.translation_terms?.find((t) => t.source === "Sonogram");
     expect(sono?.target).toBe("ecografía");
     expect(sono?.target ?? "").not.toMatch(/sonogram/i);
-    expect(ctx.text).toMatch(/español estándar/i);
+    expect(JSON.stringify(ctx.general)).not.toMatch(/español estándar/);
     expect(ctx.terms?.some((t) => /you're through to the Spanish interpreter/i.test(t)) ?? false).toBe(false);
     expect(ctx.general?.some((kv) => kv.key === "call_opening")).toBe(false);
   });
@@ -249,14 +247,14 @@ describe("interpreter glossary", () => {
       langB: "de",
     });
     const n = JSON.stringify(ctx).length;
-    expect(n).toBeGreaterThan(7_500);
     expect(n).toBeLessThanOrEqual(SONIOX_X_CONTEXT_SAFE_CHARS);
+    expect(ctx.text).toBeUndefined();
     for (const en of ["CPR", "MRI", "Sonogram"] as const) {
       const ok =
         ctx.translation_terms?.some((t) => t.source === en) || (ctx.text ?? "").includes(`${en}=`);
       expect(ok, `${en} missing; chars=${n}`).toBe(true);
     }
-    expect(ctx.text).toMatch(/Hochdeutsch/i);
+    expect(JSON.stringify(ctx.general)).not.toMatch(/Hochdeutsch/);
   });
 
   it("loads the en-pl medical pack both directions", () => {
@@ -283,8 +281,8 @@ describe("interpreter glossary", () => {
       langB: "pl",
     });
     const n = JSON.stringify(ctx).length;
-    expect(n).toBeGreaterThan(7_500);
     expect(n).toBeLessThanOrEqual(SONIOX_X_CONTEXT_SAFE_CHARS);
+    expect(ctx.text).toBeUndefined();
     for (const en of ["CPR", "MRI", "Sonogram"] as const) {
       const ok =
         ctx.translation_terms?.some((t) => t.source === en) || (ctx.text ?? "").includes(`${en}=`);
@@ -293,7 +291,7 @@ describe("interpreter glossary", () => {
     const sono = ctx.translation_terms?.find((t) => t.source === "Sonogram");
     expect(sono?.target).toBe("ultrasonografia");
     expect(sono?.target ?? "").not.toMatch(/sonogram/i);
-    expect(ctx.text).toMatch(/ogólnopolski|polszczyzna/i);
+    expect(JSON.stringify(ctx.general)).not.toMatch(/ogólnopolski|polszczyzna/);
   });
 
   it("loads the en-ja medical, legal, and auto pack both directions", () => {
@@ -337,9 +335,8 @@ describe("interpreter glossary", () => {
     }
     const sono = ctx.translation_terms?.find((t) => t.source === "Sonogram");
     expect(sono?.target).toBe("超音波画像");
-    expect(JSON.stringify(ctx.general)).toMatch(/hyōjungo|標準語/);
-    expect(JSON.stringify(ctx.general)).toMatch(/Never treat Japanese as silence|never treat Japanese as silence|Never leave the original blank for Japanese/i);
-    expect(ctx.terms?.some((t) => /you're through to the Japanese interpreter/i.test(t))).toBe(false);
+    expect(ctx.terms).toBeUndefined();
+    expect(JSON.stringify(ctx.general)).not.toMatch(/hyōjungo|標準語|Never treat Japanese as silence|Never leave the original blank/);
   });
 
   it("pins high-value legal terms for Arabic/Spanish/Portuguese/Polish/German/Italian/Japanese/French", () => {

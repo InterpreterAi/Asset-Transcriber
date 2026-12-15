@@ -40,6 +40,25 @@ describe("exact glossary pins", () => {
     expect(out).toBe("Sonogram");
   });
 
+  it("does not turn the everyday word chip into the CHIP insurance program", () => {
+    const out = applyExactGlossaryPins(
+      "This is the ice chip.",
+      "هذه شريحة الثلج.",
+      [{ source: "CHIP", target: "التأمين الصحي للأطفال" }],
+    );
+    expect(out).toBe("هذه شريحة الثلج.");
+  });
+
+  it("still pins CHIP when the acronym itself was spoken", () => {
+    const out = applyExactGlossaryPins(
+      "She is on CHIP.",
+      "إنها على CHIP.",
+      [{ source: "CHIP", target: "التأمين الصحي للأطفال" }],
+    );
+    expect(out).toContain("التأمين الصحي للأطفال");
+    expect(out).not.toMatch(/CHIP/);
+  });
+
   it("does not rewrite the translation when the original never said the term", () => {
     const out = applyExactGlossaryPins(
       "She needs to rest today.",

@@ -76,9 +76,26 @@ function shouldPinSource(source: string): boolean {
   // Bare "come" is arrival. Never pin it; "I will come" / "cum" are the explicit forms.
   if (/^(?:come|comes|coming|came)$/i.test(t)) return false;
   if (/^cum$/i.test(t)) return true;
+  if (isLatinAcronym(t)) return true;
   if (t.length >= 4) return true;
-  if (/^[A-Z]{3,8}$/.test(t) || t === "D&C") return true;
   return false;
+}
+
+/**
+ * All-caps glossary entries are acronyms (CHIP, MRI), not everyday words.
+ * Match them only when the original actually shows that capitalization.
+ * "ice chip" must not become the CHIP insurance program.
+ */
+function isLatinAcronym(source: string): boolean {
+  const t = source.trim();
+  return /^[A-Z]{2,8}$/.test(t) || t === "D&C";
+}
+
+function acronymInOriginal(original: string, source: string): boolean {
+  const t = source.trim();
+  if (t === "D&C") return /(?<![\p{L}\p{M}])D\s*&\s*C(?![\p{L}\p{M}])/u.test(original);
+  const dotted = [...t].map(escapeRegex).join("\\.?");
+  return new RegExp(`(?<![\\p{L}\\p{M}])${dotted}(?![\\p{L}\\p{M}])`, "u").test(original);
 }
 
 function dedupeAdjacentPreferred(text: string, preferred: string): string {
@@ -141,7 +158,10 @@ export function applyExactGlossaryPins(
 
   let out = translation;
   for (const { source, target } of ranked) {
-    if (!phraseIn(original, source)) continue;
+    const spoken = isLatinAcronym(source)
+      ? acronymInOriginal(original, source)
+      : phraseIn(original, source);
+    if (!spoken) continue;
 
     out = stripSourceKeepPunct(out, source, target);
     out = dedupeAdjacentPreferred(out, target);

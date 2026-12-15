@@ -903,6 +903,32 @@ function mergeEnglishArabicLeanContext(args: {
   return ctx;
 }
 
+/**
+ * What we actually send Soniox.
+ *
+ * `terms` and `text` are words and sentences the model expects to hear. On the
+ * final pass it replaces the live transcript with the closest one, then keeps
+ * that spelling for the rest of the session. Instruction sentences in `general`
+ * do the same. Soniox says those values must be short labels, and translation
+ * wording belongs only in `translation_terms`.
+ * https://soniox.com/docs/stt/concepts/context
+ */
+function contextForFaithfulTranscript(ctx: SonioxStartContext): SonioxStartContext {
+  const out: SonioxStartContext = {
+    general: [{ key: "domain", value: "Telephone and video interpreting" }],
+  };
+  const language = (ctx.general ?? []).find((kv) => kv.key === "language" || kv.key === "languages");
+  const first = language?.value.split(/[.!\n]/)[0]?.trim() ?? "";
+  const languages = first.replace(/^Two-way\s+/i, "").trim();
+  if (languages && languages.length <= 80) {
+    out.general!.push({ key: "languages", value: languages });
+  }
+  if (ctx.translation_terms && ctx.translation_terms.length > 0) {
+    out.translation_terms = ctx.translation_terms;
+  }
+  return out;
+}
+
 /** Dialect first, then medical pack (with reserve), then interpreter intro handoff bias. */
 export function mergeSonioxXInterpreterContext(args: {
   dialect: SonioxStartContext;
@@ -914,11 +940,13 @@ export function mergeSonioxXInterpreterContext(args: {
   langB: string;
 }): SonioxStartContext {
   // Only EN↔AR and EN↔JA are special-cased. Every other pair uses the original full merge path.
+  // The faithful wrapper drops recognition terms and instruction sentences so the
+  // transcript stays what was pronounced, in either language.
   if (isEnglishArabicPair(args.langA, args.langB)) {
-    return mergeEnglishArabicLeanContext(args);
+    return contextForFaithfulTranscript(mergeEnglishArabicLeanContext(args));
   }
   if (isJapaneseSonioxPair(args.langA, args.langB)) {
-    return mergeJapaneseLeanInterpreterContext(args);
+    return contextForFaithfulTranscript(mergeJapaneseLeanInterpreterContext(args));
   }
 
   const limit = sonioxContextCharLimit(args.langA, args.langB);
@@ -993,5 +1021,5 @@ export function mergeSonioxXInterpreterContext(args: {
   withInterpreterCallFraming(ctx, args.langA, args.langB);
   trimContextToLimit(ctx, limit, args.userTerms.length, args.langA, args.langB);
 
-  return ctx;
+  return contextForFaithfulTranscript(ctx);
 }
