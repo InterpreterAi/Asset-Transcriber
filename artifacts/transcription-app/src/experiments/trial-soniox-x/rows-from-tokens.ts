@@ -102,7 +102,11 @@ function effectiveSpokenSpeakers(tokens: Token[]): (string | undefined)[] {
     const prev = k > 0 ? labeledBefore(k - 1) : undefined;
     const next = k + 1 < orig.length ? labeledAt(k + 1) : undefined;
     if (prev && next && prev !== next) assigned[k] = next;
-    else if (prev && next) assigned[k] = prev;
+    else if (prev && next && isShortAckText(tokens[orig[k]!]!.text ?? "")) {
+      // A bare "No." between two turns of the same labeled speaker is often
+      // the other person. Do not paint it as the speaker on both sides.
+      continue;
+    } else if (prev && next) assigned[k] = prev;
     else assigned[k] = next ?? prev;
   }
 
@@ -208,28 +212,69 @@ function languageChanged(rowLang: string | undefined, nextLang: string | undefin
  * onto the previous sentence.
  * https://soniox.com/docs/stt/rt/real-time-translation
  */
+function rowHasTranslation(row: SonioxXRow): boolean {
+  return Boolean(row.transFinal || row.transPartial);
+}
+
+/** A new turn, not a same-breath language split such as WhatsApp inside Arabic. */
+function openedAsNewTurn(earlier: SonioxXRow, later: SonioxXRow): boolean {
+  if (earlier.speaker && later.speaker && earlier.speaker !== later.speaker) return true;
+  return (
+    typeof earlier.lastOrigMs === "number" &&
+    typeof later.lastOrigMs === "number" &&
+    later.lastOrigMs - earlier.lastOrigMs >= SAME_SPEAKER_PAUSE_MS
+  );
+}
+
 function translationTargetIndex(rows: readonly SonioxXRow[], token: Token): number {
   const source = sourceLang(token);
   const target = langBase(token.language);
-  const last = rows[rows.length - 1];
-  if (last && rowHasOriginal(last) && !last.transFinal && !last.transPartial) {
+  const lastIndex = rows.length - 1;
+  const last = rows[lastIndex];
+
+  // A late translation belongs to the earlier line that is still waiting,
+  // when the newest line is a new turn. A language split inside one sentence
+  // still keeps the translation on the last fragment.
+  let waiting = -1;
+  if (source) {
+    waiting = rows.findIndex(
+      (row) => langBase(row.origLang) === source && rowHasOriginal(row) && !rowHasTranslation(row),
+    );
+  } else if (target) {
+    waiting = rows.findIndex((row) => {
+      const orig = langBase(row.origLang);
+      return rowHasOriginal(row) && !rowHasTranslation(row) && Boolean(orig) && orig !== target;
+    });
+  }
+  if (
+    waiting >= 0 &&
+    waiting < lastIndex &&
+    last &&
+    rowHasOriginal(last) &&
+    !rowHasTranslation(last) &&
+    openedAsNewTurn(rows[waiting]!, last)
+  ) {
+    return waiting;
+  }
+
+  if (last && rowHasOriginal(last) && !rowHasTranslation(last)) {
     const orig = langBase(last.origLang);
     if (!orig || (source && orig === source) || (target && orig !== target)) {
-      return rows.length - 1;
+      return lastIndex;
     }
   }
   if (source) {
-    for (let i = rows.length - 1; i >= 0; i--) {
+    for (let i = lastIndex; i >= 0; i--) {
       if (langBase(rows[i]!.origLang) === source && rowHasOriginal(rows[i]!)) return i;
     }
   }
   if (target) {
-    for (let i = rows.length - 1; i >= 0; i--) {
+    for (let i = lastIndex; i >= 0; i--) {
       const orig = langBase(rows[i]!.origLang);
       if (orig && orig !== target) return i;
     }
   }
-  return rows.length - 1;
+  return lastIndex;
 }
 
 /**
@@ -249,7 +294,7 @@ function unitKey(unit: string): string {
 const ACK_KEYS = new Set([
   "yes", "yeah", "yep", "yup", "ya",
   "ok", "okay", "okey",
-  "no", "nope", "nah",
+  "no", "nope", "nah", "لا",
   "mhm", "uh", "um", "ah", "oh", "hmm", "mm", "aha",
   "نعم", "أجل", "ايوه", "ايوة", "حاضر", "حاضرة", "حسنا", "تمام", "اوكي",
 ]);
@@ -257,6 +302,13 @@ const ACK_KEYS = new Set([
 function isAck(key: string): boolean {
   if (ACK_KEYS.has(key)) return true;
   return /^(h+m+|u+h+|u+m+|m+|a+h+|o+h+)$/.test(key);
+}
+
+/** Yes, no, okay, and the same short replies in Arabic. */
+function isShortAckText(text: string): boolean {
+  const words = text.trim().split(/\s+/u).filter(Boolean);
+  if (words.length === 0 || words.length > 2) return false;
+  return words.every((word) => isAck(unitKey(word)));
 }
 
 /** 4+ identical acks or numbers, or 6+ of any word, is a stuck loop — keep one. */
@@ -267,13 +319,88 @@ function shouldCollapseRun(key: string, run: number): boolean {
   return false;
 }
 
+/** Same short answer in English or Arabic. A stuck "No." / "لا." loop uses one key. */
+const ACK_LOOP_KEY: Record<string, string> = {
+  no: "no",
+  nope: "no",
+  لا: "no",
+  yes: "yes",
+  yeah: "yes",
+  yep: "yes",
+  yup: "yes",
+  نعم: "yes",
+  أجل: "yes",
+  ايوه: "yes",
+  ايوة: "yes",
+  okay: "ok",
+  ok: "ok",
+  okey: "ok",
+  تمام: "ok",
+  اوكي: "ok",
+  حسنا: "ok",
+};
+
+function ackLoopKey(text: string): string | null {
+  const words = text.trim().split(/[\s\p{P}\p{S}]+/u).filter(Boolean);
+  if (words.length === 0) return null;
+  const mapped = words.map((word) => ACK_LOOP_KEY[unitKey(word)] ?? "");
+  if (mapped.some((key) => !key)) return null;
+  if (mapped.some((key) => key !== mapped[0])) return null;
+  return mapped[0] ?? null;
+}
+
 function loopKey(text: string): string | null {
+  const ack = ackLoopKey(text);
+  if (ack) return `ack:${ack}`;
   const words = text.trim().split(/[\s\p{P}\p{S}]+/u).filter(Boolean);
   if (words.length === 0 || words.length > SHORT_LOOP_MAX_WORDS) return null;
   const key = words.join("").toLowerCase();
   if (!key || key.length > SHORT_LOOP_MAX_CHARS) return null;
   if (!/[\p{L}\p{N}]/u.test(key)) return null;
   return key;
+}
+
+/**
+ * Drop a stuck acknowledgement loop before it fills the transcript.
+ * Two copies stay, so a real second "No." is kept. The third and later
+ * copies, including "لا" for "No.", are dropped with their translations
+ * until other speech arrives.
+ */
+export function dropRepeatedAckFinals(tokens: Token[]): Token[] {
+  const out: Token[] = [];
+  let lastAck: string | null = null;
+  let keptAck = 0;
+  let dropping = false;
+  for (const token of tokens) {
+    if (!token.text || token.text === "<end>") {
+      if (!dropping) out.push(token);
+      continue;
+    }
+    if (token.translation_status === "translation") {
+      if (!dropping) out.push(token);
+      continue;
+    }
+    if (!/\p{L}/u.test(token.text)) {
+      if (!dropping) out.push(token);
+      continue;
+    }
+    const key = ackLoopKey(token.text);
+    if (key && key === lastAck) {
+      keptAck += 1;
+      if (keptAck > 2) {
+        dropping = true;
+        continue;
+      }
+      dropping = false;
+      out.push(token);
+      continue;
+    }
+    dropping = false;
+    lastAck = key;
+    keptAck = key ? 1 : 0;
+    out.push(token);
+  }
+  return out;
 }
 
 /**
@@ -372,12 +499,16 @@ function calmRepeatedShortRows(rows: SonioxXRow[]): SonioxXRow[] {
 
 function shouldOpenNewRow(current: SonioxXRow, next: SonioxXRow, nextOrigMs?: number): boolean {
   const speakerChanged = Boolean(current.speaker && next.speaker && current.speaker !== next.speaker);
+  const unlabeledReply = Boolean(
+    current.speaker && !next.speaker && isShortAckText(`${next.origFinal}${next.origPartial}`),
+  );
+  const speakerReturned = Boolean(!current.speaker && next.speaker);
   const longPause = Boolean(
     typeof nextOrigMs === "number" &&
       typeof current.lastOrigMs === "number" &&
       nextOrigMs - current.lastOrigMs >= SAME_SPEAKER_PAUSE_MS,
   );
-  return speakerChanged || longPause || languageChanged(current.origLang, next.origLang);
+  return speakerChanged || unlabeledReply || speakerReturned || longPause || languageChanged(current.origLang, next.origLang);
 }
 
 function mergeLiveRow(base: SonioxXRow, live: SonioxXRow): SonioxXRow {
@@ -439,6 +570,7 @@ export function rowsFromSonioxTokens(tokens: Token[]): SonioxXRow[] {
     if (!isTranslationToken(token)) {
       const speaker = speakers[i];
       const speakerChanged = Boolean(current && speaker && current.speaker && speaker !== current.speaker);
+      const speakerReturned = Boolean(current && !current.speaker && speaker);
       const ms = tokenAudioMs(token);
       const longPause = Boolean(
         current &&
@@ -451,12 +583,23 @@ export function rowsFromSonioxTokens(tokens: Token[]): SonioxXRow[] {
       const midWord = Boolean(
         current && continuesWord(`${current.origFinal}${current.origPartial}`, token.text),
       );
+      const unlabeledReply = Boolean(
+        current && current.speaker && !speaker && !midWord && isShortAckText(token.text),
+      );
       // Subword pieces ("H"+"ello", "البن"+"ك") must stay one word even if LID
       // flips language on the last letter. Soniox tokens are subwords:
       // https://soniox.com/docs/translation/stt-translation
       const langChanged = Boolean(current && !midWord && languageChanged(current.origLang, lang));
       const translationOnly = Boolean(current && !rowHasOriginal(current) && rowHasVisibleText(current));
-      if (!current || (!midWord && speakerChanged) || longPause || langChanged || translationOnly) {
+      if (
+        !current ||
+        (!midWord && speakerChanged) ||
+        unlabeledReply ||
+        speakerReturned ||
+        longPause ||
+        langChanged ||
+        translationOnly
+      ) {
         current = openRow(speaker);
       } else if (!current.speaker && speaker) {
         current.speaker = speaker;

@@ -18,6 +18,7 @@ import {
   type TranslationConfig,
 } from "@soniox/speech-to-text-web";
 import type { SonioxStartContext } from "./stable-dialect-context";
+import { dropRepeatedAckFinals } from "./rows-from-tokens";
 
 interface UseSonioxClientOptions {
   apiKey: string | (() => Promise<string>);
@@ -274,7 +275,7 @@ export default function useSonioxClient({
         }
 
         if (newFinalTokens.length > 0) {
-          finalAccRef.current = finalAccRef.current.concat(newFinalTokens);
+          finalAccRef.current = dropRepeatedAckFinals(finalAccRef.current.concat(newFinalTokens));
         }
         nonFinalRef.current = newNonFinalTokens;
         scheduleTokenFlush();
