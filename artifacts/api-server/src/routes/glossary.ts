@@ -7,6 +7,10 @@ import {
   isWorkspaceLanguageCode,
   normalizeWorkspaceLanguageCode,
 } from "../lib/workspace-languages.js";
+import {
+  mirrorAdminGlossaryEntry,
+  removeMirroredAdminGlossaryTerm,
+} from "../lib/mirror-admin-glossary.js";
 
 const router = Router();
 
@@ -82,6 +86,13 @@ router.post("/", requireAuth, async (req, res) => {
       },
     })
     .returning();
+  if (req.session.isAdmin && entry) {
+    try {
+      await mirrorAdminGlossaryEntry(entry);
+    } catch {
+      // The admin save already succeeded. The next admin save or server start copies it again.
+    }
+  }
   res.status(201).json({ entry });
 });
 
@@ -89,9 +100,21 @@ router.delete("/:id", requireAuth, async (req, res) => {
   const userId = req.session.userId!;
   const id = parseInt(String(req.params.id ?? "0"), 10);
   if (!id) { res.status(400).json({ error: "Invalid id" }); return; }
+  const [existing] = await db
+    .select({ term: glossaryEntriesTable.term })
+    .from(glossaryEntriesTable)
+    .where(and(eq(glossaryEntriesTable.id, id), eq(glossaryEntriesTable.userId, userId)))
+    .limit(1);
   await db
     .delete(glossaryEntriesTable)
     .where(and(eq(glossaryEntriesTable.id, id), eq(glossaryEntriesTable.userId, userId)));
+  if (req.session.isAdmin && existing) {
+    try {
+      await removeMirroredAdminGlossaryTerm(existing.term);
+    } catch {
+      // The admin delete already succeeded.
+    }
+  }
   res.json({ ok: true });
 });
 
