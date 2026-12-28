@@ -528,10 +528,13 @@ function mergeLiveRow(base: SonioxXRow, live: SonioxXRow): SonioxXRow {
  * dense tab-audio partials do not rebuild the committed transcript.
  */
 export function attachNonFinalRows(finalized: SonioxXRow[], nonFinalTokens: Token[]): SonioxXRow[] {
-  if (nonFinalTokens.length === 0) return calmRepeatedShortRows(finalized);
+  // Committed rows are already calmed. Do not collapse the live hypothesis away:
+  // the speaker is still talking, and hiding that partial makes the word flash off.
+  const committed = calmRepeatedShortRows(finalized);
+  if (nonFinalTokens.length === 0) return committed;
   let live = rowsFromSonioxTokens(nonFinalTokens).filter(rowHasVisibleText);
-  if (live.length === 0) return calmRepeatedShortRows(finalized);
-  const out = finalized.slice();
+  if (live.length === 0) return committed;
+  const out = committed.slice();
   // A live translation with no original belongs to an already-final original.
   const lead = live[0]!;
   if (!rowHasOriginal(lead) && out.length > 0) {
@@ -539,14 +542,36 @@ export function attachNonFinalRows(finalized: SonioxXRow[], nonFinalTokens: Toke
     out[idx] = mergeLiveRow(out[idx]!, lead);
     live = live.slice(1);
   }
-  if (live.length === 0) return calmRepeatedShortRows(out);
-  if (out.length === 0) return calmRepeatedShortRows(live);
+  if (live.length === 0) return withStableLiveRowIds(committed, out);
+  if (out.length === 0) return withStableLiveRowIds(committed, live);
   const last = out[out.length - 1]!;
   const firstLive = live[0]!;
   if (shouldOpenNewRow(last, firstLive, firstLive.lastOrigMs)) {
-    return calmRepeatedShortRows([...out, ...live]);
+    return withStableLiveRowIds(committed, [...out, ...live]);
   }
-  return calmRepeatedShortRows([...out.slice(0, -1), mergeLiveRow(last, firstLive), ...live.slice(1)]);
+  return withStableLiveRowIds(committed, [...out.slice(0, -1), mergeLiveRow(last, firstLive), ...live.slice(1)]);
+}
+
+/**
+ * Live rows are rebuilt from the current partial tokens, so their ids restart
+ * at sx-1. React keys the transcript by row id. A live word then reuses the
+ * first committed row, flashes onto that line, and disappears.
+ * Live ids stay live-1, live-2 while the speaker is still talking.
+ */
+function withStableLiveRowIds(finalized: SonioxXRow[], rows: SonioxXRow[]): SonioxXRow[] {
+  const committedIds = new Set(finalized.map((row) => row.id));
+  const seen = new Set<string>();
+  let liveSeq = 0;
+  return rows.map((row) => {
+    if (committedIds.has(row.id) && !seen.has(row.id)) {
+      seen.add(row.id);
+      return row;
+    }
+    liveSeq += 1;
+    const id = `live-${liveSeq}`;
+    seen.add(id);
+    return { ...row, id };
+  });
 }
 
 export function rowsFromSonioxTokens(tokens: Token[]): SonioxXRow[] {

@@ -74,7 +74,7 @@ export default function useSonioxClient({
       // One socket for the whole call. Keepalive holds it through silence so
       // Soniox does not drop the session and its memory of the dialogue.
       keepAlive: true,
-      keepAliveInterval: 10_000,
+      keepAliveInterval: 5_000,
     });
   }
 
@@ -259,10 +259,15 @@ export default function useSonioxClient({
         // Stop already wiped the UI; ignore trailing finals from client.stop().
         if (!acceptResultsRef.current) return;
 
+        // A control message has no tokens. Clearing the live hypothesis here
+        // makes the current word disappear while the speaker is still talking.
+        // Soniox docs: only a transcription response replaces non-final tokens.
+        if (!Array.isArray(result.tokens)) return;
+
         const newFinalTokens: Token[] = [];
         const newNonFinalTokens: Token[] = [];
 
-        for (const token of result.tokens ?? []) {
+        for (const token of result.tokens) {
           if (token.is_final) {
             newFinalTokens.push(token);
           } else {
@@ -270,13 +275,15 @@ export default function useSonioxClient({
           }
         }
 
-        if ((result.tokens ?? []).length > 0) {
+        if (result.tokens.length > 0) {
           onSpeechActivityRef.current?.();
         }
 
         if (newFinalTokens.length > 0) {
           finalAccRef.current = dropRepeatedAckFinals(finalAccRef.current.concat(newFinalTokens));
         }
+        // Replace the live hypothesis every transcription response, including
+        // an empty token list. Holding an old partial is what leaves a word stuck.
         nonFinalRef.current = newNonFinalTokens;
         scheduleTokenFlush();
       },

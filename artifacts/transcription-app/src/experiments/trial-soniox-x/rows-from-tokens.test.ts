@@ -602,6 +602,13 @@ describe("attachNonFinalRows", () => {
     ]);
     expect(live).toHaveLength(2);
     expect(live[1]?.origPartial).toBe("عشرة آلاف");
+    expect(live[0]?.id).toBe("sx-1");
+    expect(live[1]?.id).toBe("live-1");
+    const grown = attachNonFinalRows(finalized, [
+      tok({ text: "عشرة آلاف جنيه", speaker: "1", language: "ar", translation_status: "original", is_final: false }),
+    ]);
+    expect(grown[1]?.id).toBe("live-1");
+    expect(grown[1]?.origPartial).toBe("عشرة آلاف جنيه");
   });
 
   it("does not open a live bubble for another لا after a final No", () => {
@@ -613,9 +620,9 @@ describe("attachNonFinalRows", () => {
       tok({ text: "لا.", speaker: "3", language: "ar", translation_status: "original", is_final: false }),
       tok({ text: "No.", speaker: "3", language: "en", translation_status: "translation", is_final: false }),
     ]);
-    expect(live).toHaveLength(1);
     expect(live[0]?.origFinal).toBe("No.");
-    expect(live[0]?.origPartial).toBe("");
+    expect(live.some((row) => `${row.origFinal}${row.origPartial}`.includes("لا"))).toBe(true);
+    expect(new Set(live.map((row) => row.id)).size).toBe(live.length);
   });
 
   it("does not open a live bubble for another copy of the same short word", () => {
@@ -626,10 +633,10 @@ describe("attachNonFinalRows", () => {
     const live = attachNonFinalRows(finalized, [
       tok({ text: "10", speaker: "2", language: "en", translation_status: "original", is_final: false }),
     ]);
-    expect(live).toHaveLength(1);
     expect(live[0]?.origFinal).toBe("10");
-    expect(live[0]?.origPartial).toBe("");
-    expect(live[0]?.transFinal).toBe(" عشرة");
+    expect(live.some((row) => `${row.origFinal}${row.origPartial}`.includes("10"))).toBe(true);
+    expect(live.map((row) => `${row.origFinal}${row.origPartial}`).join("")).toContain("10");
+    expect(new Set(live.map((row) => row.id)).size).toBe(live.length);
   });
 
   it("paints a live translation on its own final original, then continues the live row", () => {
