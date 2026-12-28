@@ -313,7 +313,7 @@ function isShortAckText(text: string): boolean {
 
 /** 4+ identical acks or numbers, or 6+ of any word, is a stuck loop — keep one. */
 function shouldCollapseRun(key: string, run: number): boolean {
-  if (!key) return false;
+  if (!key || key.length > SHORT_LOOP_MAX_CHARS) return false;
   if (run >= 6) return true;
   if (run >= 4 && (isAck(key) || /^\p{N}+$/u.test(key))) return true;
   return false;
@@ -349,231 +349,57 @@ function ackLoopKey(text: string): string | null {
   return mapped[0] ?? null;
 }
 
-function phraseWords(text: string): string[] {
-  return text
-    .replace(/['’]/gu, "")
-    .trim()
-    .split(/[\s\p{P}\p{S}]+/u)
-    .filter(Boolean)
-    .map((word) => word.toLowerCase());
-}
-
 function loopKey(text: string): string | null {
   const ack = ackLoopKey(text);
   if (ack) return `ack:${ack}`;
-  const words = phraseWords(text);
+  const words = text.trim().split(/[\s\p{P}\p{S}]+/u).filter(Boolean);
   if (words.length === 0 || words.length > SHORT_LOOP_MAX_WORDS) return null;
-  const key = words.join("");
-  if (!key || !/[\p{L}\p{N}]/u.test(key)) return null;
+  const key = words.join("").toLowerCase();
+  if (!key || key.length > SHORT_LOOP_MAX_CHARS) return null;
+  if (!/[\p{L}\p{N}]/u.test(key)) return null;
   return key;
-}
-
-/** Any spoken phrase, short or long. A stuck loop is the same phrase again. */
-function phraseLoopKey(text: string): string | null {
-  const short = loopKey(text);
-  if (short) return short;
-  const words = phraseWords(text);
-  if (words.length === 0) return null;
-  const key = words.join(" ");
-  if (!key || !/[\p{L}\p{N}]/u.test(key)) return null;
-  return key;
-}
-
-function sentenceCollapseReady(key: string, run: number): boolean {
-  const bare = key.startsWith("ack:") ? key.slice(4) : key;
-  const words = bare.split(" ").filter(Boolean);
-  if (words.length >= 2 || bare.length > SHORT_LOOP_MAX_CHARS) return run >= 3;
-  return shouldCollapseRun(bare, run);
-}
-
-function collapseRepeatedSentences(text: string): string {
-  const chunks = text.split(/(?<=[.!?؟。！？])/u).filter((chunk) => chunk.length > 0);
-  if (chunks.length < 3) return text;
-  const kept: string[] = [];
-  let collapsed = false;
-  let i = 0;
-  while (i < chunks.length) {
-    const key = phraseLoopKey(chunks[i] ?? "");
-    let j = i + 1;
-    while (j < chunks.length && key && phraseLoopKey(chunks[j] ?? "") === key) j += 1;
-    if (key && sentenceCollapseReady(key, j - i)) {
-      kept.push(chunks[i]!);
-      collapsed = true;
-    } else {
-      for (let k = i; k < j; k++) kept.push(chunks[k]!);
-    }
-    i = j;
-  }
-  return collapsed ? kept.join("") : text;
-}
-
-/** If the whole line is one phrase said 3+ times, return that phrase. */
-function repeatedBlob(text: string): { key: string; unitWords: number; count: number } | null {
-  const words = text.trim().split(/\s+/u).filter(Boolean);
-  if (words.length < 3) return null;
-  for (let size = Math.floor(words.length / 3); size >= 1; size--) {
-    if (words.length % size !== 0) continue;
-    const count = words.length / size;
-    const unit = words.slice(0, size);
-    const unitKeyText = phraseLoopKey(unit.join(" "));
-    if (!unitKeyText) continue;
-    let same = true;
-    for (let copy = 1; copy < count && same; copy++) {
-      const next = words.slice(copy * size, copy * size + size);
-      if (phraseLoopKey(next.join(" ")) !== unitKeyText) same = false;
-    }
-    if (!same) continue;
-    if (size === 1 && !sentenceCollapseReady(unitKeyText, count)) continue;
-    return { key: unitKeyText, unitWords: size, count };
-  }
-  return null;
-}
-
-function repeatedBlobKey(text: string): string | null {
-  return repeatedBlob(text)?.key ?? null;
-}
-
-/** Keep the first two copies of a repeated blob, and drop the rest of those tokens. */
-function endOfKeptBlob(tokens: Token[], start: number, end: number, needWords: number): number {
-  let words = 0;
-  for (let k = start; k < end; k++) {
-    words += (tokens[k]?.text ?? "").trim().split(/\s+/u).filter(Boolean).length;
-    if (words >= needWords) return k + 1;
-  }
-  return end;
-}
-
-function ngramKey(parts: string[], start: number, size: number): string | null {
-  const words = parts.slice(start, start + size).flatMap((part) => phraseWords(part));
-  if (words.length < 2) return null;
-  if (words.every((word) => word === words[0])) return null;
-  return words.join(" ");
-}
-
-function sameNgram(parts: string[], start: number, size: number, copy: number): boolean {
-  const key = ngramKey(parts, start, size);
-  const offset = start + size * copy;
-  return Boolean(key && key === ngramKey(parts, offset, size));
-}
-
-/** "I'm coming I'm coming I'm coming" with no periods still collapses. */
-function collapseRepeatedNgrams(text: string): string {
-  const m = /^(\s*)([\s\S]*?)(\s*)$/u.exec(text);
-  if (!m) return text;
-  const lead = m[1] ?? "";
-  const core = m[2] ?? "";
-  const tail = m[3] ?? "";
-  const parts = core.split(/\s+/).filter(Boolean);
-  if (parts.length < 6) return text;
-  for (let size = Math.min(40, Math.floor(parts.length / 3)); size >= 2; size--) {
-    const kept: string[] = [];
-    let collapsed = false;
-    let i = 0;
-    while (i < parts.length) {
-      let run = 1;
-      if (i + size * 3 <= parts.length && sameNgram(parts, i, size, 1) && sameNgram(parts, i, size, 2)) {
-        run = 3;
-        while (sameNgram(parts, i, size, run)) run += 1;
-      }
-      if (run >= 3) {
-        for (let k = 0; k < size; k++) kept.push(parts[i + k]!);
-        i += size * run;
-        collapsed = true;
-        continue;
-      }
-      kept.push(parts[i]!);
-      i += 1;
-    }
-    if (collapsed) return `${lead}${kept.join(" ")}${tail}`;
-  }
-  return text;
-}
-
-/** True when the line is mostly one phrase said again and again. */
-export function sonioxXLooksLikeRepeatLoop(text: string): boolean {
-  const trimmed = text.trim();
-  if (trimmed.length < 16) return false;
-  const collapsed = collapseRepeatedNgrams(collapseRepeatedSentences(trimmed)).trim();
-  if (repeatedBlobKey(trimmed)) return true;
-  return collapsed.length > 0 && collapsed.length + 12 < trimmed.length;
-}
-
-function isTranslationTokenText(token: Token): boolean {
-  return token.translation_status === "translation";
-}
-
-function utteranceEnds(text: string): boolean {
-  return /[.!?؟。！？]["'”’)]?\s*$/u.test(text);
 }
 
 /**
- * Drop a stuck loop before it fills the transcript.
- * Any short word or short phrase can lock, including "I'm coming."
- * Two copies stay. The third and later copies are dropped with their
- * translations until other speech arrives.
+ * Drop a stuck short-word loop before it fills the transcript.
+ * Any short word can lock, not only "ok". Two copies stay. The third and
+ * later copies are dropped with their translations until other speech arrives.
  * Soniox docs: a final token is sent once and never changes. A repeated final
- * of the same short phrase is a stuck loop, not new speech.
- *
- * Call this on the full raw final history. A translation can arrive after the
- * repeated original, and the dropped copy must still take that translation with it.
+ * of the same short word is a stuck loop, not new speech.
  */
 export function dropRepeatedAckFinals(tokens: Token[]): Token[] {
   const out: Token[] = [];
   let lastKey: string | null = null;
   let kept = 0;
-  let droppingTranslations = false;
-  let i = 0;
-  while (i < tokens.length) {
-    const token = tokens[i]!;
-    if (!token.text || token.text === "<end>" || isTranslationTokenText(token) || !/[\p{L}\p{N}]/u.test(token.text)) {
-      if (!(droppingTranslations && isTranslationTokenText(token))) out.push(token);
-      i += 1;
+  let dropping = false;
+  for (const token of tokens) {
+    if (!token.text || token.text === "<end>") {
+      if (!dropping) out.push(token);
       continue;
     }
-
-    const start = i;
-    let spoken = "";
-    while (i < tokens.length) {
-      const next = tokens[i]!;
-      if (!next.text || next.text === "<end>" || isTranslationTokenText(next)) break;
-      spoken += next.text;
-      i += 1;
-      if (utteranceEnds(spoken)) break;
+    if (token.translation_status === "translation") {
+      if (!dropping) out.push(token);
+      continue;
     }
-
-    const blob = repeatedBlob(spoken);
-    const key = blob?.key ?? phraseLoopKey(spoken);
-    const already = key && key === lastKey ? kept : 0;
-    if (key && key === lastKey) kept += blob ? blob.count : 1;
-    else {
-      lastKey = key;
-      kept = key ? (blob ? blob.count : 1) : 0;
+    if (!/[\p{L}\p{N}]/u.test(token.text)) {
+      if (!dropping) out.push(token);
+      continue;
     }
-    const copies = blob ? blob.count : 1;
-    const drop = Boolean(key && already >= 2);
-    const trimBlob = Boolean(blob && !drop && already + copies > 2);
-    droppingTranslations = drop || trimBlob;
-    if (!drop) {
-      let stop = i;
-      if (trimBlob && blob) {
-        const room = Math.max(0, 2 - already);
-        stop = room === 0 ? start : endOfKeptBlob(tokens, start, i, blob.unitWords * room);
-        kept = 2;
+    const key = loopKey(token.text);
+    if (key && key === lastKey) {
+      kept += 1;
+      if (kept > 2) {
+        dropping = true;
+        continue;
       }
-      for (let k = start; k < stop; k++) out.push(tokens[k]!);
+      dropping = false;
+      out.push(token);
+      continue;
     }
-
-    while (i < tokens.length) {
-      const next = tokens[i]!;
-      const boundary =
-        next.text === "<end>" ||
-        isTranslationTokenText(next) ||
-        Boolean(next.text && !/[\p{L}\p{N}]/u.test(next.text));
-      if (!boundary) break;
-      if (!drop) out.push(next);
-      i += 1;
-      if (next.text === "<end>") break;
-    }
+    dropping = false;
+    lastKey = key;
+    kept = key ? 1 : 0;
+    out.push(token);
   }
   return out;
 }
@@ -592,9 +418,7 @@ function collapseStutter(text: string): string {
   const tail = m[3] ?? "";
   if (!core) return text;
 
-  const phrases = collapseRepeatedNgrams(collapseRepeatedSentences(core));
-  const source = phrases === core ? core : phrases;
-  const parts = source.split(/\s+/).filter(Boolean);
+  const parts = core.split(/\s+/).filter(Boolean);
   if (parts.length >= 4) {
     const kept: string[] = [];
     let collapsed = false;
@@ -613,7 +437,6 @@ function collapseStutter(text: string): string {
     }
     if (collapsed) return `${lead}${kept.join(" ")}${tail}`;
   }
-  if (source !== core) return `${lead}${source}${tail}`;
 
   // Glued copies ("101010") only. Two copies ("1010") stay, so a real number is kept.
   if (core.length >= 6 && core.length <= 64) {
@@ -654,7 +477,7 @@ function calmRepeatedShortRows(rows: SonioxXRow[]): SonioxXRow[] {
   for (const row of rows) {
     const calmed = calmStutterInRow(row);
     const orig = rowOrigText(calmed);
-    const key = phraseLoopKey(orig);
+    const key = loopKey(orig);
     if (key && key === lastKey) {
       const prev = out[out.length - 1];
       const prevTrans = prev ? rowTransText(prev).trim() : "";

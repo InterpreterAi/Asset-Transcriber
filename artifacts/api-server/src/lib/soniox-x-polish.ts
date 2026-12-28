@@ -12,34 +12,9 @@ const MAX_ORIGINAL_CHARS = 800;
 const MAX_DRAFT_CHARS = 800;
 const MAX_GLOSSARY = 12;
 
-function repeatedSentenceLoop(text: string): boolean {
-  const chunks = text.split(/(?<=[.!?؟。！？])/u).map((chunk) => chunk.trim()).filter(Boolean);
-  if (chunks.length < 3) return false;
-  const keyOf = (chunk: string) =>
-    chunk
-      .replace(/['’]/gu, "")
-      .toLowerCase()
-      .replace(/[\p{P}\p{S}]+/gu, " ")
-      .replace(/\s+/gu, " ")
-      .trim();
-  let run = 1;
-  for (let i = 1; i < chunks.length; i++) {
-    const prev = keyOf(chunks[i - 1] ?? "");
-    const next = keyOf(chunks[i] ?? "");
-    if (prev && prev === next) {
-      run += 1;
-      if (run >= 3) return true;
-    } else {
-      run = 1;
-    }
-  }
-  return false;
-}
-
 export function shouldPolishSonioxXLine(original: string): boolean {
   const text = original.trim();
   if (text.length < 8) return false;
-  if (repeatedSentenceLoop(text)) return false;
   const words = text.split(/\s+/u).filter(Boolean);
   return words.length >= 3;
 }

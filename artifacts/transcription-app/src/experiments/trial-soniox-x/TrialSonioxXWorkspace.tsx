@@ -987,7 +987,6 @@ export default function TrialSonioxXWorkspace() {
   const [polishMap, setPolishMap] = useState<Record<string, string>>({});
   const polishRequestedRef = useRef(new Set<string>());
   const polishEndCountRef = useRef(0);
-  const polishInFlightRef = useRef(0);
   const displayRows = useMemo(
     () =>
       rows.map((row, index) => {
@@ -1010,7 +1009,6 @@ export default function TrialSonioxXWorkspace() {
     if (finalTokens.length === 0) {
       polishRequestedRef.current.clear();
       polishEndCountRef.current = 0;
-      polishInFlightRef.current = 0;
       setPolishMap({});
     }
   }, [finalTokens.length]);
@@ -1019,49 +1017,41 @@ export default function TrialSonioxXWorkspace() {
     if (!recording || nonFinalTokens.length > 0) return;
     const endCount = finalTokens.reduce((count, token) => count + (token.text === "<end>" ? 1 : 0), 0);
     if (endCount <= polishEndCountRef.current) return;
-    // Wait until the pause is real. A stuck phrase can emit many ends in a row.
-    const timer = window.setTimeout(() => {
-      polishEndCountRef.current = endCount;
-      finalRows.forEach((row, index) => {
-        const original = row.origFinal.trim();
-        if (!original || row.origPartial || !shouldRequestSonioxXPolish(original)) return;
-        const key = sonioxXPolishKey(row, index);
-        if (polishRequestedRef.current.has(key)) return;
-        if (polishInFlightRef.current >= 2) return;
-        polishRequestedRef.current.add(key);
-        polishInFlightRef.current += 1;
-        const langs = sonioxXPolishTargetLang(row.origLang, languageA.code, languageB.code);
-        const draft = `${row.transFinal}${row.transPartial}`.trim();
-        void fetch("/api/soniox-x/polish", {
-          method: "POST",
-          credentials: "include",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            original,
-            draft,
-            sourceLang: langs.sourceLang,
-            targetLang: langs.targetLang,
-            glossary: glossaryForPolishLine(original, pinPairs),
-          }),
-        })
-          .then(async (res) => {
-            const data = (await res.json()) as { translation?: string | null };
-            const translation = typeof data.translation === "string" ? data.translation.trim() : "";
-            if (!res.ok || !translation) {
-              if (res.status !== 429) polishRequestedRef.current.delete(key);
-              return;
-            }
-            setPolishMap((prev) => ({ ...prev, [key]: translation }));
-          })
-          .catch(() => {
+    polishEndCountRef.current = endCount;
+
+    finalRows.forEach((row, index) => {
+      const original = row.origFinal.trim();
+      if (!original || row.origPartial || !shouldRequestSonioxXPolish(original)) return;
+      const key = sonioxXPolishKey(row, index);
+      if (polishRequestedRef.current.has(key)) return;
+      polishRequestedRef.current.add(key);
+      const langs = sonioxXPolishTargetLang(row.origLang, languageA.code, languageB.code);
+      const draft = `${row.transFinal}${row.transPartial}`.trim();
+      void fetch("/api/soniox-x/polish", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          original,
+          draft,
+          sourceLang: langs.sourceLang,
+          targetLang: langs.targetLang,
+          glossary: glossaryForPolishLine(original, pinPairs),
+        }),
+      })
+        .then(async (res) => {
+          const data = (await res.json()) as { translation?: string | null };
+          const translation = typeof data.translation === "string" ? data.translation.trim() : "";
+          if (!res.ok || !translation) {
             polishRequestedRef.current.delete(key);
-          })
-          .finally(() => {
-            polishInFlightRef.current = Math.max(0, polishInFlightRef.current - 1);
-          });
-      });
-    }, 450);
-    return () => window.clearTimeout(timer);
+            return;
+          }
+          setPolishMap((prev) => ({ ...prev, [key]: translation }));
+        })
+        .catch(() => {
+          polishRequestedRef.current.delete(key);
+        });
+    });
   }, [
     finalRows,
     finalTokens,

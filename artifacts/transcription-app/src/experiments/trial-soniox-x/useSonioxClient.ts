@@ -84,8 +84,6 @@ export default function useSonioxClient({
   const [nonFinalTokens, setNonFinalTokens] = useState<Token[]>([]);
   const [error, setError] = useState<TranscriptionError | null>(null);
   const finalAccRef = useRef<Token[]>([]);
-  /** Unfiltered finals. Loop drop must see the original history, including a translation that arrives late. */
-  const rawFinalRef = useRef<Token[]>([]);
   const nonFinalRef = useRef<Token[]>([]);
   const flushRafRef = useRef<number | null>(null);
   /** When false, ignore trailing SDK partials after Stop so the UI stays wiped. */
@@ -126,7 +124,6 @@ export default function useSonioxClient({
   const wipeTokens = useCallback(() => {
     cancelTokenFlush();
     finalAccRef.current = [];
-    rawFinalRef.current = [];
     nonFinalRef.current = [];
     setFinalTokens([]);
     setNonFinalTokens([]);
@@ -296,8 +293,7 @@ export default function useSonioxClient({
         }
 
         if (newFinalTokens.length > 0) {
-          rawFinalRef.current = rawFinalRef.current.concat(newFinalTokens);
-          finalAccRef.current = dropRepeatedAckFinals(rawFinalRef.current);
+          finalAccRef.current = dropRepeatedAckFinals(finalAccRef.current.concat(newFinalTokens));
         }
         nonFinalRef.current = newNonFinalTokens;
         scheduleTokenFlush();

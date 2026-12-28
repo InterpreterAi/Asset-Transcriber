@@ -7,10 +7,6 @@ describe("Soniox X polish gate", () => {
     assert.equal(shouldPolishSonioxXLine("Okay."), false);
     assert.equal(shouldPolishSonioxXLine("Yes or no?"), true);
     assert.equal(shouldPolishSonioxXLine("The vaccine is tomorrow morning."), true);
-    assert.equal(
-      shouldPolishSonioxXLine("I'm coming. I'm coming. I'm coming. I'm coming."),
-      false,
-    );
   });
 
   it("rejects an empty or runaway rewrite", () => {
