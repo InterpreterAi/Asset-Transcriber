@@ -1,12 +1,9 @@
 /**
- * Local transcript file for one account only: the signed-in admin
- * mmorsyy1@gmail.com. Every other account, including other admins, is ignored.
+ * Local transcript file for the signed-in admin account only.
+ * Every other account is ignored.
  * Stop on a click saves it immediately. An automatic stop only stages the text;
  * the next Start click saves that file. Nothing is uploaded.
  */
-
-/** The only account that may save a session transcript to the computer. */
-export const ADMIN_TRANSCRIPT_OWNER_EMAIL = "mmorsyy1@gmail.com";
 
 export type AdminTranscriptLine = {
   original: string;
@@ -27,8 +24,7 @@ let armed = false;
 export function isAdminTranscriptDownloadOwner(
   user: { isAdmin?: boolean | null; email?: string | null } | null | undefined,
 ): boolean {
-  if (!user?.isAdmin) return false;
-  return (user.email ?? "").trim().toLowerCase() === ADMIN_TRANSCRIPT_OWNER_EMAIL;
+  return Boolean(user?.isAdmin);
 }
 
 /** Call on each signed-in account. Anyone else drops a staged file so it cannot save later. */

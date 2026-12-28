@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  ADMIN_TRANSCRIPT_OWNER_EMAIL,
   flushAdminSessionTranscriptDownload,
   isAdminTranscriptDownloadOwner,
   setAdminTranscriptDownloadOwner,
@@ -38,17 +37,17 @@ describe("admin transcript download owner", () => {
     vi.unstubAllGlobals();
   });
 
-  it("accepts only the owner admin account", () => {
-    expect(isAdminTranscriptDownloadOwner({ isAdmin: true, email: ADMIN_TRANSCRIPT_OWNER_EMAIL })).toBe(true);
-    expect(isAdminTranscriptDownloadOwner({ isAdmin: true, email: "other-admin@example.com" })).toBe(false);
-    expect(isAdminTranscriptDownloadOwner({ isAdmin: false, email: ADMIN_TRANSCRIPT_OWNER_EMAIL })).toBe(false);
-    expect(isAdminTranscriptDownloadOwner({ isAdmin: true, email: `  ${ADMIN_TRANSCRIPT_OWNER_EMAIL.toUpperCase()}  ` })).toBe(true);
+  it("accepts only a signed-in admin account", () => {
+    expect(isAdminTranscriptDownloadOwner({ isAdmin: true, email: "admin@example.com" })).toBe(true);
+    expect(isAdminTranscriptDownloadOwner({ isAdmin: true })).toBe(true);
+    expect(isAdminTranscriptDownloadOwner({ isAdmin: false, email: "admin@example.com" })).toBe(false);
+    expect(isAdminTranscriptDownloadOwner({ isAdmin: false })).toBe(false);
     expect(isAdminTranscriptDownloadOwner(null)).toBe(false);
   });
 
   it("does not save a file for any other account", () => {
     const saved = stubDownload();
-    setAdminTranscriptDownloadOwner({ isAdmin: true, email: "other-admin@example.com" });
+    setAdminTranscriptDownloadOwner({ isAdmin: false, email: "user@example.com" });
     stageAdminSessionTranscript({ sessionId: 1, langA: "en", langB: "es", lines });
     flushAdminSessionTranscriptDownload();
     expect(saved).toEqual([]);
@@ -56,17 +55,17 @@ describe("admin transcript download owner", () => {
 
   it("drops a staged file when a different account is signed in", () => {
     const saved = stubDownload();
-    setAdminTranscriptDownloadOwner({ isAdmin: true, email: ADMIN_TRANSCRIPT_OWNER_EMAIL });
+    setAdminTranscriptDownloadOwner({ isAdmin: true, email: "admin@example.com" });
     stageAdminSessionTranscript({ sessionId: 2, langA: "en", langB: "es", lines });
-    setAdminTranscriptDownloadOwner({ isAdmin: true, email: "other-admin@example.com" });
-    setAdminTranscriptDownloadOwner({ isAdmin: true, email: ADMIN_TRANSCRIPT_OWNER_EMAIL });
+    setAdminTranscriptDownloadOwner({ isAdmin: false, email: "user@example.com" });
+    setAdminTranscriptDownloadOwner({ isAdmin: true, email: "admin@example.com" });
     flushAdminSessionTranscriptDownload();
     expect(saved).toEqual([]);
   });
 
-  it("saves one file for the owner admin", () => {
+  it("saves one file for the admin account", () => {
     const saved = stubDownload();
-    setAdminTranscriptDownloadOwner({ isAdmin: true, email: ADMIN_TRANSCRIPT_OWNER_EMAIL });
+    setAdminTranscriptDownloadOwner({ isAdmin: true, email: "admin@example.com" });
     stageAdminSessionTranscript({ sessionId: 3, langA: "en", langB: "es", lines });
     flushAdminSessionTranscriptDownload();
     flushAdminSessionTranscriptDownload();
