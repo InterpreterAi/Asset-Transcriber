@@ -74,8 +74,7 @@ export default function useSonioxClient({
       // One socket for the whole call. Keepalive holds it through silence so
       // Soniox does not drop the session and its memory of the dialogue.
       keepAlive: true,
-      // Soniox idle timeout is 20s. Keepalive every 5s matches the current docs.
-      keepAliveInterval: 5_000,
+      keepAliveInterval: 10_000,
     });
   }
 
@@ -97,10 +96,6 @@ export default function useSonioxClient({
   const lastReopenAtRef = useRef(0);
   const retryTimerRef = useRef<number | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
-  const pingIdRef = useRef(0);
-  const lastPongAtRef = useRef(0);
-  const pongSeenRef = useRef(false);
-  const lastPingAtRef = useRef(0);
 
   const cancelTokenFlush = useCallback(() => {
     if (flushRafRef.current == null) return;
@@ -158,9 +153,6 @@ export default function useSonioxClient({
     }
 
     lastReopenAtRef.current = Date.now();
-    pongSeenRef.current = false;
-    lastPongAtRef.current = 0;
-    lastPingAtRef.current = 0;
     reconnectAttemptRef.current += 1;
     reconnectingRef.current = true;
     setReconnecting(true);
@@ -267,20 +259,10 @@ export default function useSonioxClient({
         // Stop already wiped the UI; ignore trailing finals from client.stop().
         if (!acceptResultsRef.current) return;
 
-        // Ping answers are not transcript updates. Soniox docs: a pong has no tokens.
-        const control = result as { type?: string; tokens?: Token[] };
-        if (control.type === "pong") {
-          lastPongAtRef.current = Date.now();
-          pongSeenRef.current = true;
-          return;
-        }
-        // Only a transcription response replaces the live hypothesis.
-        if (!Array.isArray(control.tokens)) return;
-
         const newFinalTokens: Token[] = [];
         const newNonFinalTokens: Token[] = [];
 
-        for (const token of control.tokens) {
+        for (const token of result.tokens ?? []) {
           if (token.is_final) {
             newFinalTokens.push(token);
           } else {
@@ -288,7 +270,7 @@ export default function useSonioxClient({
           }
         }
 
-        if (control.tokens.length > 0) {
+        if ((result.tokens ?? []).length > 0) {
           onSpeechActivityRef.current?.();
         }
 
@@ -342,25 +324,6 @@ export default function useSonioxClient({
       const client = sonioxClient.current;
       const ws = client?._websocket;
       if (!client || !ws || !isActiveState(client.state) || userStopRef.current) return;
-      if (ws.readyState === WebSocket.OPEN) {
-        // Docs: ping about every 5s. A missing pong means the socket died
-        // without a close frame, which otherwise leaves the call stuck.
-        const now = Date.now();
-        if (now - lastPingAtRef.current >= 5000) {
-          lastPingAtRef.current = now;
-          pingIdRef.current += 1;
-          try {
-            ws.send(JSON.stringify({ type: "ping", id: pingIdRef.current }));
-          } catch {
-            reopenDroppedSocket();
-            return;
-          }
-        }
-        if (pongSeenRef.current && now - lastPongAtRef.current > 12_000) {
-          reopenDroppedSocket();
-        }
-        return;
-      }
       if (ws.readyState !== WebSocket.CLOSING && ws.readyState !== WebSocket.CLOSED) return;
       // The call is still going. Reopen the socket instead of ending the session.
       reopenDroppedSocket();

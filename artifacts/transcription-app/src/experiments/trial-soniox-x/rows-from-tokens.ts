@@ -361,16 +361,15 @@ function loopKey(text: string): string | null {
 }
 
 /**
- * Drop a stuck short-word loop before it fills the transcript.
- * Any short word can lock, not only "ok". Two copies stay. The third and
- * later copies are dropped with their translations until other speech arrives.
- * Soniox docs: a final token is sent once and never changes. A repeated final
- * of the same short word is a stuck loop, not new speech.
+ * Drop a stuck acknowledgement loop before it fills the transcript.
+ * Two copies stay, so a real second "No." is kept. The third and later
+ * copies, including "لا" for "No.", are dropped with their translations
+ * until other speech arrives.
  */
 export function dropRepeatedAckFinals(tokens: Token[]): Token[] {
   const out: Token[] = [];
-  let lastKey: string | null = null;
-  let kept = 0;
+  let lastAck: string | null = null;
+  let keptAck = 0;
   let dropping = false;
   for (const token of tokens) {
     if (!token.text || token.text === "<end>") {
@@ -381,14 +380,14 @@ export function dropRepeatedAckFinals(tokens: Token[]): Token[] {
       if (!dropping) out.push(token);
       continue;
     }
-    if (!/[\p{L}\p{N}]/u.test(token.text)) {
+    if (!/\p{L}/u.test(token.text)) {
       if (!dropping) out.push(token);
       continue;
     }
-    const key = loopKey(token.text);
-    if (key && key === lastKey) {
-      kept += 1;
-      if (kept > 2) {
+    const key = ackLoopKey(token.text);
+    if (key && key === lastAck) {
+      keptAck += 1;
+      if (keptAck > 2) {
         dropping = true;
         continue;
       }
@@ -397,8 +396,8 @@ export function dropRepeatedAckFinals(tokens: Token[]): Token[] {
       continue;
     }
     dropping = false;
-    lastKey = key;
-    kept = key ? 1 : 0;
+    lastAck = key;
+    keptAck = key ? 1 : 0;
     out.push(token);
   }
   return out;
@@ -529,9 +528,9 @@ function mergeLiveRow(base: SonioxXRow, live: SonioxXRow): SonioxXRow {
  * dense tab-audio partials do not rebuild the committed transcript.
  */
 export function attachNonFinalRows(finalized: SonioxXRow[], nonFinalTokens: Token[]): SonioxXRow[] {
-  if (nonFinalTokens.length === 0) return withUniqueRowIds(calmRepeatedShortRows(finalized));
+  if (nonFinalTokens.length === 0) return calmRepeatedShortRows(finalized);
   let live = rowsFromSonioxTokens(nonFinalTokens).filter(rowHasVisibleText);
-  if (live.length === 0) return withUniqueRowIds(calmRepeatedShortRows(finalized));
+  if (live.length === 0) return calmRepeatedShortRows(finalized);
   const out = finalized.slice();
   // A live translation with no original belongs to an already-final original.
   const lead = live[0]!;
@@ -540,30 +539,14 @@ export function attachNonFinalRows(finalized: SonioxXRow[], nonFinalTokens: Toke
     out[idx] = mergeLiveRow(out[idx]!, lead);
     live = live.slice(1);
   }
-  if (live.length === 0) return withUniqueRowIds(calmRepeatedShortRows(out));
-  if (out.length === 0) return withUniqueRowIds(calmRepeatedShortRows(live));
+  if (live.length === 0) return calmRepeatedShortRows(out);
+  if (out.length === 0) return calmRepeatedShortRows(live);
   const last = out[out.length - 1]!;
   const firstLive = live[0]!;
   if (shouldOpenNewRow(last, firstLive, firstLive.lastOrigMs)) {
-    return withUniqueRowIds(calmRepeatedShortRows([...out, ...live]));
+    return calmRepeatedShortRows([...out, ...live]);
   }
-  return withUniqueRowIds(calmRepeatedShortRows([...out.slice(0, -1), mergeLiveRow(last, firstLive), ...live.slice(1)]));
-}
-
-/** Live rows are rebuilt from scratch, so their ids restart at sx-1 and can
- *  collide with the first committed row. React then paints the wrong line,
- *  and a short word such as "ok" flashes on and off. */
-function withUniqueRowIds(rows: SonioxXRow[]): SonioxXRow[] {
-  const seen = new Set<string>();
-  return rows.map((row, index) => {
-    if (!seen.has(row.id)) {
-      seen.add(row.id);
-      return row;
-    }
-    const id = `live-${index}-${row.id}`;
-    seen.add(id);
-    return { ...row, id };
-  });
+  return calmRepeatedShortRows([...out.slice(0, -1), mergeLiveRow(last, firstLive), ...live.slice(1)]);
 }
 
 export function rowsFromSonioxTokens(tokens: Token[]): SonioxXRow[] {
