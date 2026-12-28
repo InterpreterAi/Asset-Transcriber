@@ -602,6 +602,51 @@ describe("attachNonFinalRows", () => {
     ]);
     expect(live).toHaveLength(2);
     expect(live[1]?.origPartial).toBe("عشرة آلاف");
+    expect(live[1]?.id).not.toBe(live[0]?.id);
+  });
+
+  it("keeps a live Okay on its own row id so the first line does not flash", () => {
+    const finalized = rowsFromSonioxTokens([
+      tok({ text: "How much was there?", speaker: "1", language: "en", translation_status: "original" }),
+    ]);
+    const live = attachNonFinalRows(finalized, [
+      tok({ text: "Okay.", speaker: "2", language: "en", translation_status: "original", is_final: false }),
+    ]);
+    expect(live).toHaveLength(2);
+    expect(live[0]?.id).toBe("sx-1");
+    expect(live[1]?.origPartial).toBe("Okay.");
+    expect(new Set(live.map((row) => row.id)).size).toBe(live.length);
+  });
+
+  it("gives a live word of any kind its own row id", () => {
+    const finalized = rowsFromSonioxTokens([
+      tok({ text: "Please wait.", speaker: "1", language: "en", translation_status: "original" }),
+    ]);
+    const live = attachNonFinalRows(finalized, [
+      tok({ text: "please", speaker: "2", language: "en", translation_status: "original", is_final: false }),
+    ]);
+    expect(live).toHaveLength(2);
+    expect(live[1]?.origPartial).toBe("please");
+    expect(new Set(live.map((row) => row.id)).size).toBe(2);
+  });
+
+  it("stops any repeated short word from growing the token list", () => {
+    const tokens = dropRepeatedAckFinals([
+      tok({ text: "please", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: "من فضلك", speaker: "1", language: "ar", translation_status: "translation" }),
+      tok({ text: "please", speaker: "2", language: "en", translation_status: "original" }),
+      tok({ text: "من فضلك", speaker: "2", language: "ar", translation_status: "translation" }),
+      tok({ text: "please", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: "من فضلك", speaker: "1", language: "ar", translation_status: "translation" }),
+      tok({ text: "The form is ready.", speaker: "1", language: "en", translation_status: "original" }),
+    ]);
+    expect(tokens.map((token) => token.text)).toEqual([
+      "please",
+      "من فضلك",
+      "please",
+      "من فضلك",
+      "The form is ready.",
+    ]);
   });
 
   it("does not open a live bubble for another لا after a final No", () => {
