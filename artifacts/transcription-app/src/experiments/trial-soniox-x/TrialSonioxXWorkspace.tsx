@@ -65,6 +65,12 @@ import {
   type ScriptReadingMode,
 } from "./script-reading";
 import { applyFaithfulMeaningFixes } from "./meaning-locks";
+import {
+  glossaryForPolishLine,
+  shouldRequestSonioxXPolish,
+  sonioxXPolishKey,
+  sonioxXPolishTargetLang,
+} from "./polish-bubble";
 import { langDir, attachNonFinalRows, rowsFromSonioxTokens, snapshotLinesFromSonioxXRows, stripeClassesForRows, type SonioxXRow } from "./rows-from-tokens";
 import {
   flushAdminSessionTranscriptDownload,
@@ -978,14 +984,83 @@ export default function TrialSonioxXWorkspace() {
     () => attachNonFinalRows(finalRows, nonFinalTokens),
     [finalRows, nonFinalTokens],
   );
-  const rowStripeClasses = useMemo(() => stripeClassesForRows(rows), [rows]);
-  rowsRef.current = rows;
+  const [polishMap, setPolishMap] = useState<Record<string, string>>({});
+  const polishRequestedRef = useRef(new Set<string>());
+  const polishEndCountRef = useRef(0);
+  const displayRows = useMemo(
+    () =>
+      rows.map((row, index) => {
+        const polished = polishMap[sonioxXPolishKey(row, index)];
+        if (!polished || row.origPartial) return row;
+        return { ...row, transFinal: polished, transPartial: "" };
+      }),
+    [polishMap, rows],
+  );
+  const rowStripeClasses = useMemo(() => stripeClassesForRows(displayRows), [displayRows]);
+  rowsRef.current = displayRows;
   langARef.current = langA;
   langBRef.current = langB;
   workspaceThemeRef.current = workspaceTheme;
   workspaceFontPxRef.current = workspaceFontPx;
   layoutStackedRef.current = layoutStacked;
-  const hasTranscript = rows.length > 0;
+  const hasTranscript = displayRows.length > 0;
+
+  useEffect(() => {
+    if (finalTokens.length === 0) {
+      polishRequestedRef.current.clear();
+      polishEndCountRef.current = 0;
+      setPolishMap({});
+    }
+  }, [finalTokens.length]);
+
+  useEffect(() => {
+    if (!recording || nonFinalTokens.length > 0) return;
+    const endCount = finalTokens.reduce((count, token) => count + (token.text === "<end>" ? 1 : 0), 0);
+    if (endCount <= polishEndCountRef.current) return;
+    polishEndCountRef.current = endCount;
+
+    finalRows.forEach((row, index) => {
+      const original = row.origFinal.trim();
+      if (!original || row.origPartial || !shouldRequestSonioxXPolish(original)) return;
+      const key = sonioxXPolishKey(row, index);
+      if (polishRequestedRef.current.has(key)) return;
+      polishRequestedRef.current.add(key);
+      const langs = sonioxXPolishTargetLang(row.origLang, languageA.code, languageB.code);
+      const draft = `${row.transFinal}${row.transPartial}`.trim();
+      void fetch("/api/soniox-x/polish", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          original,
+          draft,
+          sourceLang: langs.sourceLang,
+          targetLang: langs.targetLang,
+          glossary: glossaryForPolishLine(original, pinPairs),
+        }),
+      })
+        .then(async (res) => {
+          const data = (await res.json()) as { translation?: string | null };
+          const translation = typeof data.translation === "string" ? data.translation.trim() : "";
+          if (!res.ok || !translation) {
+            polishRequestedRef.current.delete(key);
+            return;
+          }
+          setPolishMap((prev) => ({ ...prev, [key]: translation }));
+        })
+        .catch(() => {
+          polishRequestedRef.current.delete(key);
+        });
+    });
+  }, [
+    finalRows,
+    finalTokens,
+    languageA.code,
+    languageB.code,
+    nonFinalTokens.length,
+    pinPairs,
+    recording,
+  ]);
 
   useEffect(() => {
     const micDev = devices.find((d) => d.deviceId === selectedDeviceId);
@@ -1758,7 +1833,7 @@ export default function TrialSonioxXWorkspace() {
             >
               {hasTranscript && (
                 <div className="[overflow-anchor:none] workspace-selectable-root">
-                  {rows.map((row, index) => (
+                  {displayRows.map((row, index) => (
                     <SonioxXTranscriptRow
                       key={row.id}
                       row={row}

@@ -47,6 +47,7 @@ export function isAiCostPath(req: Request): boolean {
   if (p.includes("/transcription/token")) return true;
   if (p.includes("/transcription/translate")) return true;
   if (p.includes("/terminology/search")) return true;
+  if (p.includes("/soniox-x/polish")) return true;
   if (p === "/api/translate" || p.startsWith("/api/translate/")) return true;
   if (p.includes("/transcription/session/stop")) return true;
   if (p.includes("/transcription/session/snapshot")) return true;
