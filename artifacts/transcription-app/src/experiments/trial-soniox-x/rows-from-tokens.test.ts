@@ -630,6 +630,114 @@ describe("attachNonFinalRows", () => {
     expect(new Set(live.map((row) => row.id)).size).toBe(2);
   });
 
+  it("collapses a stuck I'm coming phrase and keeps the real sentence after it", () => {
+    const tokens = [];
+    for (let i = 0; i < 8; i++) {
+      tokens.push(tok({ text: "I'm", speaker: "1", language: "en", translation_status: "original" }));
+      tokens.push(tok({ text: " coming", speaker: "1", language: "en", translation_status: "original" }));
+      tokens.push(tok({ text: ".", speaker: "1", language: "en", translation_status: "original" }));
+      tokens.push(tok({ text: "أنا قادم.", speaker: "1", language: "ar", translation_status: "translation" }));
+      tokens.push(tok({ text: "<end>", speaker: "1" }));
+    }
+    tokens.push(tok({ text: "Temperature is 97.6.", speaker: "1", language: "en", translation_status: "original" }));
+    tokens.push(tok({ text: "الحرارة 97.6.", speaker: "1", language: "ar", translation_status: "translation" }));
+    const kept = dropRepeatedAckFinals(tokens);
+    const spoken = kept
+      .filter((token) => token.translation_status !== "translation" && token.text !== "<end>")
+      .map((token) => token.text)
+      .join("");
+    expect(spoken).toBe("I'm coming.I'm coming.Temperature is 97.6.");
+    const rows = rowsFromSonioxTokens(kept);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.origFinal).toBe("I'm coming.I'm coming.Temperature is 97.6.");
+    expect(rows[0]?.transFinal.match(/أنا قادم/g)?.length).toBe(2);
+
+    const late: typeof tokens = [];
+    for (let i = 0; i < 4; i++) {
+      late.push(tok({ text: "I'm coming.", speaker: "1", language: "en", translation_status: "original" }));
+      late.push(tok({ text: "<end>", speaker: "1" }));
+    }
+    late.push(tok({ text: "أنا قادم.", speaker: "1", language: "ar", translation_status: "translation" }));
+    const lateKept = dropRepeatedAckFinals(late);
+    expect(lateKept.filter((token) => token.translation_status === "translation")).toHaveLength(0);
+    expect(lateKept.filter((token) => token.text === "I'm coming.")).toHaveLength(2);
+  });
+
+  it("collapses the I'm coming wall from a live call and keeps the vitals", () => {
+    const wall = `${"I'm coming. ".repeat(20)}Temperature is 97.6. Mm-hmm. ${"I'm coming. ".repeat(12)}Blood pressure is 139 over 81.`;
+    const rows = rowsFromSonioxTokens([
+      tok({ text: wall, speaker: "1", language: "en", translation_status: "original" }),
+    ]);
+    expect(rows[0]?.origFinal).toBe(
+      "I'm coming. Temperature is 97.6. Mm-hmm. I'm coming. Blood pressure is 139 over 81.",
+    );
+  });
+
+  it("collapses spaced I'm coming repeats inside one bubble", () => {
+    const rows = rowsFromSonioxTokens([
+      tok({
+        text: "I'm coming. I'm coming. I'm coming. I'm coming. Temperature is 97.6. I'm coming. I'm coming. I'm coming.",
+        speaker: "1",
+        language: "en",
+        translation_status: "original",
+      }),
+    ]);
+    expect(rows[0]?.origFinal).toBe("I'm coming. Temperature is 97.6. I'm coming.");
+  });
+
+  it("keeps two real I'm coming lines and a later real repeat after other speech", () => {
+    const rows = rowsFromSonioxTokens([
+      tok({ text: "I'm coming. I'm coming.", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: "Blood pressure is 139 over 81.", speaker: "2", language: "en", translation_status: "original" }),
+      tok({ text: "I'm coming.", speaker: "1", language: "en", translation_status: "original" }),
+    ]);
+    expect(rows.map((row) => row.origFinal)).toEqual([
+      "I'm coming. I'm coming.",
+      "Blood pressure is 139 over 81.",
+      "I'm coming.",
+    ]);
+  });
+
+  it("stops any repeated phrase, not only I'm coming", () => {
+    const long = "The patient is waiting in the hall and needs the discharge papers today.";
+    const tokens = [];
+    for (let i = 0; i < 6; i++) {
+      tokens.push(tok({ text: long, speaker: "1", language: "en", translation_status: "original" }));
+      tokens.push(tok({ text: "المريض ينتظر.", speaker: "1", language: "ar", translation_status: "translation" }));
+      tokens.push(tok({ text: "<end>", speaker: "1" }));
+    }
+    tokens.push(tok({ text: "Please wait a second.", speaker: "2", language: "en", translation_status: "original" }));
+    for (let i = 0; i < 5; i++) {
+      tokens.push(tok({ text: "Please wait a second.", speaker: "2", language: "en", translation_status: "original" }));
+      tokens.push(tok({ text: "<end>", speaker: "2" }));
+    }
+    tokens.push(tok({ text: "خذ نفس عميق. خذ نفس عميق. خذ نفس عميق. خذ نفس عميق.", speaker: "1", language: "ar", translation_status: "original" }));
+    const kept = dropRepeatedAckFinals(tokens);
+    const spoken = kept
+      .filter((token) => token.translation_status !== "translation" && token.text !== "<end>")
+      .map((token) => token.text)
+      .join(" ");
+    expect(spoken).toContain(long);
+    expect(spoken.split(long).length - 1).toBe(2);
+    expect(spoken.split("Please wait a second.").length - 1).toBe(2);
+    const rows = rowsFromSonioxTokens([
+      tok({
+        text: `${long} ${long} ${long} ${long} Please wait a second. Please wait a second. Please wait a second. Blood pressure is 139 over 81.`,
+        speaker: "1",
+        language: "en",
+        translation_status: "original",
+      }),
+      tok({
+        text: "خذ نفس عميق. خذ نفس عميق. خذ نفس عميق. الحرارة طبيعية.",
+        speaker: "2",
+        language: "ar",
+        translation_status: "original",
+      }),
+    ]);
+    expect(rows[0]?.origFinal).toBe(`${long} Please wait a second. Blood pressure is 139 over 81.`);
+    expect(rows[1]?.origFinal).toBe("خذ نفس عميق. الحرارة طبيعية.");
+  });
+
   it("stops any repeated short word from growing the token list", () => {
     const tokens = dropRepeatedAckFinals([
       tok({ text: "please", speaker: "1", language: "en", translation_status: "original" }),

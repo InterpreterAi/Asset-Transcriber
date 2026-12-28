@@ -1,5 +1,5 @@
 import type { GlossaryTerm } from "./interpreter-glossary";
-import type { SonioxXRow } from "./rows-from-tokens";
+import { sonioxXLooksLikeRepeatLoop, type SonioxXRow } from "./rows-from-tokens";
 
 export function sonioxXPolishKey(row: SonioxXRow, index: number): string {
   return `${index}|${row.speaker ?? ""}|${row.origFinal.trim()}`;
@@ -37,5 +37,6 @@ export function glossaryForPolishLine(
 export function shouldRequestSonioxXPolish(original: string): boolean {
   const text = original.trim();
   if (text.length < 8) return false;
+  if (sonioxXLooksLikeRepeatLoop(text)) return false;
   return text.split(/\s+/u).filter(Boolean).length >= 3;
 }
