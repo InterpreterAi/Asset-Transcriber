@@ -855,6 +855,71 @@ describe("live tag flicker", () => {
     expect(live[1]?.origPartial).toBe("عشرة آلاف");
   });
 
+  it("splits two Arabic speakers who share one Soniox speaker id", () => {
+    const rows = rowsFromSonioxTokens([
+      tok({ text: "رايح فين يا حاج كده؟", speaker: "1", language: "ar", translation_status: "original" }),
+      tok({ text: "<end>", speaker: "1" }),
+      tok({ text: " رايح أعيش ولادي.", speaker: "1", language: "ar", translation_status: "original" }),
+      tok({ text: "<end>", speaker: "1" }),
+      tok({ text: " مين فيهم؟", speaker: "1", language: "ar", translation_status: "original" }),
+      tok({ text: "<end>", speaker: "1" }),
+      tok({ text: " أهو كل دول.", speaker: "1", language: "ar", translation_status: "original" }),
+      tok({ text: "<end>", speaker: "1" }),
+      tok({ text: " ها؟", speaker: "1", language: "ar", translation_status: "original" }),
+      tok({ text: "<end>", speaker: "1" }),
+      tok({ text: " كل دول.", speaker: "1", language: "ar", translation_status: "original" }),
+    ]);
+    expect(rows.map((r) => r.origFinal.trim())).toEqual([
+      "رايح فين يا حاج كده؟",
+      "رايح أعيش ولادي.",
+      "مين فيهم؟",
+      "أهو كل دول.",
+      "ها؟",
+      "كل دول.",
+    ]);
+    expect(rows.map((r) => r.speaker)).toEqual(["1", "2", "1", "2", "1", "2"]);
+    const stripes = stripeClassesForRows(rows);
+    expect(stripes[0]).toBe(stripes[2]);
+    expect(stripes[1]).toBe(stripes[3]);
+    expect(stripes[0]).not.toBe(stripes[1]);
+  });
+
+  it("splits two English speakers who share one Soniox speaker id", () => {
+    const rows = rowsFromSonioxTokens([
+      tok({ text: "Where are you going?", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: "<end>", speaker: "1" }),
+      tok({ text: " I am going to see my children.", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: "<end>", speaker: "1" }),
+      tok({ text: " Which ones?", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: "<end>", speaker: "1" }),
+      tok({ text: " All of them.", speaker: "1", language: "en", translation_status: "original" }),
+    ]);
+    expect(rows.map((r) => [r.speaker, r.origFinal.trim()])).toEqual([
+      ["1", "Where are you going?"],
+      ["2", "I am going to see my children."],
+      ["1", "Which ones?"],
+      ["2", "All of them."],
+    ]);
+    const stripes = stripeClassesForRows(rows);
+    expect(stripes[0]).toBe(stripes[2]);
+    expect(stripes[1]).toBe(stripes[3]);
+    expect(stripes[0]).not.toBe(stripes[1]);
+  });
+
+  it("opens the live reply as the other speaker when both voices share one id", () => {
+    const finalized = rowsFromSonioxTokens([
+      tok({ text: "Where are you going?", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: "<end>", speaker: "1" }),
+    ]);
+    const live = attachNonFinalRows(finalized, [
+      tok({ text: " I am going to see my children.", speaker: "1", language: "en", translation_status: "original", is_final: false }),
+    ]);
+    expect(live).toHaveLength(2);
+    expect(live[0]?.speaker).toBe("1");
+    expect(live[1]?.speaker).toBe("2");
+    expect(stripeClassesForRows(live)[0]).not.toBe(stripeClassesForRows(live)[1]);
+  });
+
   it("keeps a live unlabeled continuation on the current speaker color", () => {
     const finalized = rowsFromSonioxTokens([
       tok({ text: "Hello", speaker: "1", language: "en", translation_status: "original" }),
