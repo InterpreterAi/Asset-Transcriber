@@ -396,6 +396,65 @@ function loopKey(text: string): string | null {
   return key;
 }
 
+function phraseWords(text: string): string[] {
+  return text
+    .trim()
+    .split(/[\s\p{P}\p{S}]+/u)
+    .filter(Boolean)
+    .map((word) => word.toLowerCase());
+}
+
+/** Same short phrase said again and again, with or without periods. */
+function repeatedShortPhrase(text: string): { key: string; count: number; unitWords: number } | null {
+  const words = phraseWords(text);
+  if (words.length < 4) return null;
+  for (let size = Math.min(SHORT_LOOP_MAX_WORDS, Math.floor(words.length / 4)); size >= 1; size--) {
+    if (words.length % size !== 0) continue;
+    const count = words.length / size;
+    if (count < 4) continue;
+    const unit = words.slice(0, size).join(" ");
+    const key = loopKey(unit);
+    if (!key) continue;
+    let same = true;
+    for (let copy = 1; copy < count && same; copy++) {
+      const next = words.slice(copy * size, copy * size + size).join(" ");
+      if (loopKey(next) !== key) same = false;
+    }
+    if (same) return { key, count, unitWords: size };
+  }
+  return null;
+}
+
+function collapseRepeatedShortPhrases(text: string): string {
+  const chunks = text.split(/(?<=[.!?؟。！？])/u);
+  if (chunks.length >= 4) {
+    const kept: string[] = [];
+    let collapsed = false;
+    let i = 0;
+    while (i < chunks.length) {
+      const key = loopKey(chunks[i] ?? "");
+      let j = i + 1;
+      while (j < chunks.length && key && loopKey(chunks[j] ?? "") === key) j += 1;
+      if (key && j - i >= 4) {
+        kept.push(chunks[i]!);
+        collapsed = true;
+      } else {
+        for (let k = i; k < j; k++) kept.push(chunks[k]!);
+      }
+      i = j;
+    }
+    if (collapsed) return kept.join("");
+  }
+
+  const repeated = repeatedShortPhrase(text);
+  if (!repeated) return text;
+  const raw = text.trim().split(/\s+/u).filter(Boolean);
+  const kept = raw.slice(0, repeated.unitWords).join(" ");
+  const lead = text.match(/^\s*/u)?.[0] ?? "";
+  const tail = text.match(/\s*$/u)?.[0] ?? "";
+  return `${lead}${kept}${tail}`;
+}
+
 /**
  * Drop a stuck acknowledgement loop before it fills the transcript.
  * Two copies stay, so a real second "No." is kept. The third and later
@@ -436,6 +495,56 @@ export function dropRepeatedAckFinals(tokens: Token[]): Token[] {
     keptAck = key ? 1 : 0;
     out.push(token);
   }
+  return dropRepeatedShortPhraseFinals(out);
+}
+
+function spokenOriginalText(tokens: Token[]): string {
+  return tokens
+    .filter((token) => token.text && token.text !== "<end>" && token.translation_status !== "translation")
+    .map((token) => token.text)
+    .join("");
+}
+
+/**
+ * "All right." is two words, so the acknowledgement drop never sees it.
+ * Soniox can still finalize that same short phrase again and again.
+ * Keep the first two finished copies. Drop later copies until other speech arrives.
+ */
+function dropRepeatedShortPhraseFinals(tokens: Token[]): Token[] {
+  const out: Token[] = [];
+  let lastKey: string | null = null;
+  let kept = 0;
+  let dropping = false;
+  let utterance: Token[] = [];
+
+  const finishUtterance = (endToken?: Token) => {
+    const text = spokenOriginalText(utterance);
+    const key = loopKey(text) ?? repeatedShortPhrase(text)?.key ?? null;
+    let dropThis = false;
+    if (key && key === lastKey) {
+      kept += 1;
+      dropThis = kept > 2;
+    } else if (text.trim()) {
+      lastKey = key;
+      kept = key ? 1 : 0;
+    }
+    dropping = dropThis;
+    if (!dropThis) {
+      out.push(...utterance);
+      if (endToken) out.push(endToken);
+    }
+    utterance = [];
+  };
+
+  for (const token of tokens) {
+    if (token.text === "<end>") {
+      if (dropping && utterance.length === 0) continue;
+      finishUtterance(token);
+      continue;
+    }
+    utterance.push(token);
+  }
+  if (utterance.length > 0) finishUtterance();
   return out;
 }
 
@@ -479,6 +588,9 @@ function collapseStutter(text: string): string {
     const unit = glued?.[1] ?? "";
     if (unit && /[\p{L}\p{N}]/u.test(unit)) return `${lead}${unit}${tail}`;
   }
+
+  const phrases = collapseRepeatedShortPhrases(text);
+  if (phrases !== text) return phrases;
 
   return text;
 }

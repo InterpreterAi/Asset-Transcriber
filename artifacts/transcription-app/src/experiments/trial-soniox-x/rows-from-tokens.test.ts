@@ -430,6 +430,48 @@ describe("rowsFromSonioxTokens", () => {
     ]);
   });
 
+  it("collapses a stuck All right wall and keeps the next real sentence", () => {
+    const tokens: Token[] = [
+      tok({ text: "Keep breathing.", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: " استمر في التنفس.", speaker: "1", language: "ar", translation_status: "translation" }),
+      tok({ text: "<end>", speaker: "1" }),
+    ];
+    for (let i = 0; i < 8; i++) {
+      tokens.push(tok({ text: " All right.", speaker: "1", language: "en", translation_status: "original" }));
+      tokens.push(tok({ text: " حسنًا.", speaker: "1", language: "ar", translation_status: "translation" }));
+      tokens.push(tok({ text: "<end>", speaker: "1" }));
+    }
+    tokens.push(tok({ text: " Temperature is 97.6.", speaker: "1", language: "en", translation_status: "original" }));
+    const kept = dropRepeatedAckFinals(tokens);
+    const spoken = rowsFromSonioxTokens(kept).map((row) => row.origFinal).join(" ");
+    expect(spoken).toContain("Keep breathing.");
+    expect(spoken).toContain("Temperature is 97.6.");
+    expect(spoken.match(/All right/g)?.length ?? 0).toBeLessThanOrEqual(2);
+    expect(kept.filter((token) => token.text?.includes("All right")).length).toBe(2);
+  });
+
+  it("collapses All right repeated inside one bubble", () => {
+    const rows = rowsFromSonioxTokens([
+      tok({
+        text: "All right. All right. All right. All right. All right. All right.",
+        speaker: "1",
+        language: "en",
+        translation_status: "original",
+      }),
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.origFinal.trim()).toBe("All right.");
+  });
+
+  it("keeps two real All right lines", () => {
+    const rows = rowsFromSonioxTokens([
+      tok({ text: "All right.", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: "<end>", speaker: "1" }),
+      tok({ text: " All right.", speaker: "1", language: "en", translation_status: "original" }),
+    ]);
+    expect(rows.map((row) => row.origFinal.trim()).join(" ")).toBe("All right. All right.");
+  });
+
   it("stops a stuck acknowledgement loop from growing the token list", () => {
     const tokens = dropRepeatedAckFinals([
       tok({ text: "No.", speaker: "1", language: "en", translation_status: "original" }),
