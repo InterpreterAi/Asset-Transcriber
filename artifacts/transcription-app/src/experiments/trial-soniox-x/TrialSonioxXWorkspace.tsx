@@ -354,6 +354,7 @@ const SonioxXTranscriptRow = memo(function SonioxXTranscriptRow({
   prev.row.transPartial === next.row.transPartial &&
   prev.row.origLang === next.row.origLang &&
   prev.row.transLang === next.row.transLang &&
+  prev.row.speaker === next.row.speaker &&
   prev.readingMode === next.readingMode &&
   prev.readingFamily === next.readingFamily &&
   prev.readingReady === next.readingReady &&

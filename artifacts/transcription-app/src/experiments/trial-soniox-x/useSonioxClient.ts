@@ -18,7 +18,7 @@ import {
   type TranslationConfig,
 } from "@soniox/speech-to-text-web";
 import type { SonioxStartContext } from "./stable-dialect-context";
-import { dropRepeatedAckFinals } from "./rows-from-tokens";
+import { dropRepeatedAckFinals, stabilizeLiveTokens } from "./rows-from-tokens";
 
 interface UseSonioxClientOptions {
   apiKey: string | (() => Promise<string>);
@@ -284,7 +284,9 @@ export default function useSonioxClient({
         }
         // Replace the live hypothesis every transcription response, including
         // an empty token list. Holding an old partial is what leaves a word stuck.
-        nonFinalRef.current = newNonFinalTokens;
+        // If the same unfinished words come back with a flipped speaker or
+        // language tag, keep the earlier tags so the line and color stay put.
+        nonFinalRef.current = stabilizeLiveTokens(nonFinalRef.current, newNonFinalTokens);
         scheduleTokenFlush();
       },
     };

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Token } from "@soniox/speech-to-text-web";
-import { attachNonFinalRows, dropRepeatedAckFinals, rowsFromSonioxTokens, snapshotLinesFromSonioxXRows, ROW_STRIPE_COLOR_CLASSES, stripeClassesForRows, stripeSlotKey } from "./rows-from-tokens";
+import { attachNonFinalRows, dropRepeatedAckFinals, rowsFromSonioxTokens, snapshotLinesFromSonioxXRows, ROW_STRIPE_COLOR_CLASSES, stabilizeLiveTokens, stripeClassesForRows, stripeSlotKey } from "./rows-from-tokens";
 
 function tok(partial: Partial<Token> & Pick<Token, "text"> & { source_language?: string }): Token {
   return {
@@ -750,5 +750,120 @@ describe("stripeClassesForRows", () => {
     const stripes = stripeClassesForRows(rows);
     expect(stripes[0]).toBe(ROW_STRIPE_COLOR_CLASSES[0]);
     expect(stripes[1]).toBe(ROW_STRIPE_COLOR_CLASSES[1]);
+  });
+
+  it("gives every labeled speaker a color and keeps that color when they talk again", () => {
+    const rows = rowsFromSonioxTokens([
+      tok({ text: "First.", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: "Second.", speaker: "2", language: "en", translation_status: "original" }),
+      tok({ text: "Third.", speaker: "3", language: "en", translation_status: "original" }),
+      tok({ text: "Back to first.", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: "Back to second.", speaker: "2", language: "en", translation_status: "original" }),
+    ]);
+    expect(rows.map((r) => r.speaker)).toEqual(["1", "2", "3", "1", "2"]);
+    const stripes = stripeClassesForRows(rows);
+    expect(new Set(stripes.slice(0, 3)).size).toBe(3);
+    expect(stripes[0]).toBe(stripes[3]);
+    expect(stripes[1]).toBe(stripes[4]);
+    expect(stripes[0]).not.toBe(stripes[1]);
+    expect(stripes[1]).not.toBe(stripes[2]);
+  });
+
+  it("treats speaker 1 and speaker \"1\" as the same person", () => {
+    expect(stripeSlotKey("1")).toBe(stripeSlotKey(" 1 "));
+    const rows = [
+      {
+        id: "a",
+        speaker: "1",
+        origLang: "en",
+        origFinal: "Hello",
+        origPartial: "",
+        transFinal: "",
+        transPartial: "",
+      },
+      {
+        id: "b",
+        speaker: " 1 ",
+        origLang: "en",
+        origFinal: "Again",
+        origPartial: "",
+        transFinal: "",
+        transPartial: "",
+      },
+    ];
+    const stripes = stripeClassesForRows(rows);
+    expect(stripes[0]).toBe(stripes[1]);
+  });
+});
+
+describe("live tag flicker", () => {
+  it("keeps a live continuation on the same line when the language tag flips", () => {
+    const finals = [
+      tok({ text: "Hello", speaker: "1", language: "en", translation_status: "original" }),
+    ];
+    const finalized = rowsFromSonioxTokens(finals);
+    const english = attachNonFinalRows(finalized, [
+      tok({ text: " there", speaker: "1", language: "en", translation_status: "original", is_final: false }),
+    ]);
+    const flipped = attachNonFinalRows(finalized, [
+      tok({ text: " there", speaker: "1", language: "ar", translation_status: "original", is_final: false }),
+    ]);
+    expect(english).toHaveLength(1);
+    expect(flipped).toHaveLength(1);
+    expect(`${flipped[0]?.origFinal}${flipped[0]?.origPartial}`).toBe("Hello there");
+    expect(stripeClassesForRows(english)[0]).toBe(stripeClassesForRows(flipped)[0]);
+  });
+
+  it("keeps a split live word together when the last letters change language", () => {
+    const finalized = rowsFromSonioxTokens([
+      tok({ text: "Hello", speaker: "1", language: "en", translation_status: "original" }),
+    ]);
+    const live = attachNonFinalRows(finalized, [
+      tok({ text: " th", speaker: "1", language: "en", translation_status: "original", is_final: false }),
+      tok({ text: "ere", speaker: "1", language: "ar", translation_status: "original", is_final: false }),
+    ]);
+    expect(live).toHaveLength(1);
+    expect(`${live[0]?.origFinal}${live[0]?.origPartial}`).toBe("Hello there");
+  });
+
+  it("keeps the earlier live speaker when the same unfinished words change speaker", () => {
+    const previous = [
+      tok({ text: " there", speaker: "1", language: "en", translation_status: "original", is_final: false }),
+    ];
+    const next = [
+      tok({ text: " there", speaker: "2", language: "en", translation_status: "original", is_final: false }),
+    ];
+    const stable = stabilizeLiveTokens(previous, next);
+    expect(stable[0]?.speaker).toBe("1");
+    const finalized = rowsFromSonioxTokens([
+      tok({ text: "Hello", speaker: "1", language: "en", translation_status: "original" }),
+    ]);
+    const live = attachNonFinalRows(finalized, stable);
+    expect(live).toHaveLength(1);
+    expect(live[0]?.speaker).toBe("1");
+    expect(`${live[0]?.origFinal}${live[0]?.origPartial}`).toBe("Hello there");
+  });
+
+  it("still opens a live line when the other language actually starts", () => {
+    const finalized = rowsFromSonioxTokens([
+      tok({ text: "How much was there?", speaker: "1", language: "en", translation_status: "original" }),
+    ]);
+    const live = attachNonFinalRows(finalized, [
+      tok({ text: "عشرة آلاف", speaker: "1", language: "ar", translation_status: "original", is_final: false }),
+    ]);
+    expect(live).toHaveLength(2);
+    expect(live[1]?.origPartial).toBe("عشرة آلاف");
+  });
+
+  it("keeps a live unlabeled continuation on the current speaker color", () => {
+    const finalized = rowsFromSonioxTokens([
+      tok({ text: "Hello", speaker: "1", language: "en", translation_status: "original" }),
+    ]);
+    const live = attachNonFinalRows(finalized, [
+      tok({ text: " there", language: "en", translation_status: "original", is_final: false }),
+    ]);
+    expect(live).toHaveLength(1);
+    expect(live[0]?.speaker).toBe("1");
+    expect(stripeClassesForRows(live)[0]).toBe(stripeClassesForRows(finalized)[0]);
   });
 });

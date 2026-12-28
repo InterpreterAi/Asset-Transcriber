@@ -28,9 +28,13 @@ function emptyRow(id: string, speaker?: string): SonioxXRow {
 }
 
 function speakerId(token: Token): string | undefined {
-  const s = token.speaker;
-  if (s == null || s === "") return undefined;
-  return String(s);
+  return normalizeSpeaker(token.speaker);
+}
+
+function normalizeSpeaker(speaker: string | number | undefined): string | undefined {
+  if (speaker == null || speaker === "") return undefined;
+  const trimmed = String(speaker).trim();
+  return trimmed || undefined;
 }
 
 function langBase(code: string | undefined): string {
@@ -197,6 +201,38 @@ function continuesWord(previous: string, next: string): boolean {
   if (/^[\s\p{P}]/u.test(next)) return false;
   const bare = next.replace(/\s/g, "");
   return bare.length > 0 && bare.length <= 2;
+}
+
+/** Same word glued across tokens, including a longer piece such as "ere". */
+function gluedLetters(previous: string, next: string): boolean {
+  if (!previous || !next) return false;
+  if (/[\s\p{P}]$/u.test(previous)) return false;
+  if (/^[\s\p{P}]/u.test(next)) return false;
+  return /\p{L}|\p{N}/u.test(next);
+}
+
+function letterScript(text: string): string | undefined {
+  if (/\p{Script=Arabic}/u.test(text)) return "arab";
+  if (/\p{Script=Latin}/u.test(text)) return "latn";
+  if (/\p{Script=Cyrillic}/u.test(text)) return "cyrl";
+  if (/\p{Script=Han}/u.test(text)) return "han";
+  if (/\p{L}/u.test(text)) return "other";
+  return undefined;
+}
+
+/**
+ * Live language tags flip on a letter or a short word. A real other-language
+ * turn uses another script, a longer phrase, or starts after the last line ended.
+ */
+function realLiveLanguageTurn(current: SonioxXRow, nextText: string): boolean {
+  const previous = `${current.origFinal}${current.origPartial}`;
+  const prevScript = letterScript(previous);
+  const nextScript = letterScript(nextText);
+  if (prevScript && nextScript && prevScript !== nextScript) return true;
+  const words = nextText.trim().split(/\s+/u).filter(Boolean);
+  if (words.length >= 2) return true;
+  if (/[.!?؟。…]["']?$/u.test(previous.trim()) && words.length >= 1) return true;
+  return false;
 }
 
 function languageChanged(rowLang: string | undefined, nextLang: string | undefined): boolean {
@@ -497,7 +533,7 @@ function calmRepeatedShortRows(rows: SonioxXRow[]): SonioxXRow[] {
   return out;
 }
 
-function shouldOpenNewRow(current: SonioxXRow, next: SonioxXRow, nextOrigMs?: number): boolean {
+function shouldOpenNewRow(current: SonioxXRow, next: SonioxXRow, nextOrigMs?: number, live = false): boolean {
   const speakerChanged = Boolean(current.speaker && next.speaker && current.speaker !== next.speaker);
   const unlabeledReply = Boolean(
     current.speaker && !next.speaker && isShortAckText(`${next.origFinal}${next.origPartial}`),
@@ -508,7 +544,49 @@ function shouldOpenNewRow(current: SonioxXRow, next: SonioxXRow, nextOrigMs?: nu
       typeof current.lastOrigMs === "number" &&
       nextOrigMs - current.lastOrigMs >= SAME_SPEAKER_PAUSE_MS,
   );
-  return speakerChanged || unlabeledReply || speakerReturned || longPause || languageChanged(current.origLang, next.origLang);
+  const langSplit = languageChanged(current.origLang, next.origLang) &&
+    (!live || realLiveLanguageTurn(current, `${next.origFinal}${next.origPartial}`));
+  return speakerChanged || unlabeledReply || speakerReturned || longPause || langSplit;
+}
+
+function spokenLiveTokens(tokens: Token[]): Token[] {
+  return tokens.filter((token) => token.text && token.text !== "<end>" && token.translation_status !== "translation");
+}
+
+function spokenLiveText(tokens: Token[]): string {
+  return spokenLiveTokens(tokens).map((token) => token.text).join("");
+}
+
+/**
+ * Live partials are replaced every response. If the same unfinished words come
+ * back with a different speaker or language tag, keep the earlier tags so the
+ * line and its color do not jump.
+ */
+export function stabilizeLiveTokens(previous: Token[], next: Token[]): Token[] {
+  if (previous.length === 0 || next.length === 0) return next;
+  const prevText = spokenLiveText(previous);
+  const nextText = spokenLiveText(next);
+  if (!prevText || !nextText) return next;
+  const continues = nextText === prevText || nextText.startsWith(prevText) || prevText.startsWith(nextText);
+  if (!continues) return next;
+  const prevSpoken = spokenLiveTokens(previous);
+  const anchorSpeaker = prevSpoken.map((token) => speakerId(token)).find(Boolean);
+  const anchorLang = prevSpoken.map((token) => token.language).find(Boolean);
+  if (!anchorSpeaker && !anchorLang) return next;
+  return next.map((token) => {
+    if (!token.text || token.text === "<end>" || token.translation_status === "translation") return token;
+    return {
+      ...token,
+      speaker: anchorSpeaker ?? token.speaker,
+      language: anchorLang ?? token.language,
+    };
+  });
+}
+
+function withInheritedLiveSpeaker(last: SonioxXRow | undefined, live: SonioxXRow): SonioxXRow {
+  if (!last?.speaker || live.speaker) return live;
+  if (isShortAckText(`${live.origFinal}${live.origPartial}`)) return live;
+  return { ...live, speaker: last.speaker };
 }
 
 function mergeLiveRow(base: SonioxXRow, live: SonioxXRow): SonioxXRow {
@@ -532,7 +610,7 @@ export function attachNonFinalRows(finalized: SonioxXRow[], nonFinalTokens: Toke
   // the speaker is still talking, and hiding that partial makes the word flash off.
   const committed = calmRepeatedShortRows(finalized);
   if (nonFinalTokens.length === 0) return committed;
-  let live = rowsFromSonioxTokens(nonFinalTokens).filter(rowHasVisibleText);
+  let live = rowsFromSonioxTokens(nonFinalTokens, { liveHypothesis: true }).filter(rowHasVisibleText);
   if (live.length === 0) return committed;
   const out = committed.slice();
   // A live translation with no original belongs to an already-final original.
@@ -545,8 +623,9 @@ export function attachNonFinalRows(finalized: SonioxXRow[], nonFinalTokens: Toke
   if (live.length === 0) return withStableLiveRowIds(committed, out);
   if (out.length === 0) return withStableLiveRowIds(committed, live);
   const last = out[out.length - 1]!;
-  const firstLive = live[0]!;
-  if (shouldOpenNewRow(last, firstLive, firstLive.lastOrigMs)) {
+  const firstLive = withInheritedLiveSpeaker(last, live[0]!);
+  live = [firstLive, ...live.slice(1)];
+  if (shouldOpenNewRow(last, firstLive, firstLive.lastOrigMs, true)) {
     return withStableLiveRowIds(committed, [...out, ...live]);
   }
   return withStableLiveRowIds(committed, [...out.slice(0, -1), mergeLiveRow(last, firstLive), ...live.slice(1)]);
@@ -574,11 +653,12 @@ function withStableLiveRowIds(finalized: SonioxXRow[], rows: SonioxXRow[]): Soni
   });
 }
 
-export function rowsFromSonioxTokens(tokens: Token[]): SonioxXRow[] {
+export function rowsFromSonioxTokens(tokens: Token[], opts?: { liveHypothesis?: boolean }): SonioxXRow[] {
   const rows: SonioxXRow[] = [];
   let current: SonioxXRow | null = null;
   let seq = 0;
   const speakers = effectiveSpokenSpeakers(tokens);
+  const liveHypothesis = Boolean(opts?.liveHypothesis);
 
   const openRow = (speaker?: string): SonioxXRow => {
     seq += 1;
@@ -614,7 +694,15 @@ export function rowsFromSonioxTokens(tokens: Token[]): SonioxXRow[] {
       // Subword pieces ("H"+"ello", "البن"+"ك") must stay one word even if LID
       // flips language on the last letter. Soniox tokens are subwords:
       // https://soniox.com/docs/translation/stt-translation
-      const langChanged = Boolean(current && !midWord && languageChanged(current.origLang, lang));
+      const glued = Boolean(
+        current && gluedLetters(`${current.origFinal}${current.origPartial}`, token.text),
+      );
+      const langChanged = Boolean(
+        current &&
+          !midWord &&
+          languageChanged(current.origLang, lang) &&
+          (!liveHypothesis || (!glued && realLiveLanguageTurn(current, token.text))),
+      );
       const translationOnly = Boolean(current && !rowHasOriginal(current) && rowHasVisibleText(current));
       if (
         !current ||
@@ -667,6 +755,13 @@ export const ROW_STRIPE_COLOR_CLASSES = [
   "bg-emerald-500",
   "bg-violet-500",
   "bg-rose-500",
+  "bg-cyan-500",
+  "bg-orange-500",
+  "bg-lime-500",
+  "bg-fuchsia-500",
+  "bg-teal-500",
+  "bg-indigo-500",
+  "bg-pink-500",
 ] as const;
 
 export const RTL_LANGS = new Set(["ar", "he", "fa", "ur", "yi", "dv", "ku", "ps", "ug", "sd"]);
@@ -695,7 +790,7 @@ export function snapshotLinesFromSonioxXRows(rows: SonioxXRow[]): {
  * Different speakers still rotate.
  */
 export function stripeSlotKey(speaker: string | undefined, _origLang?: string | undefined): string {
-  return (speaker ?? "").trim() || "unknown";
+  return normalizeSpeaker(speaker) || "unknown";
 }
 
 /**
