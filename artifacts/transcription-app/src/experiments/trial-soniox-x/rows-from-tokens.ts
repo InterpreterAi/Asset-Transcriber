@@ -7,6 +7,8 @@ const SAME_SPEAKER_PAUSE_MS = 10000;
 export type SonioxXRow = {
   id: string;
   speaker?: string;
+  /** Speaker id Soniox actually sent, before a same-language turn split. */
+  sonioxSpeaker?: string;
   origLang?: string;
   transLang?: string;
   origFinal: string;
@@ -14,6 +16,8 @@ export type SonioxXRow = {
   transFinal: string;
   transPartial: string;
   lastOrigMs?: number;
+  /** True after endpoint detection closed this utterance. */
+  ended?: boolean;
 };
 
 function emptyRow(id: string, speaker?: string): SonioxXRow {
@@ -233,6 +237,54 @@ function realLiveLanguageTurn(current: SonioxXRow, nextText: string): boolean {
   if (words.length >= 2) return true;
   if (/[.!?؟。…]["']?$/u.test(previous.trim()) && words.length >= 1) return true;
   return false;
+}
+
+function rowText(row: SonioxXRow): string {
+  return `${row.origFinal}${row.origPartial}`;
+}
+
+function endsSpokenTurn(text: string): boolean {
+  return /[.!?؟。…]["']?\s*$/u.test(text.trim());
+}
+
+function endsQuestion(text: string): boolean {
+  return /[?؟]\s*$/u.test(text.trim());
+}
+
+function numericContinuation(previous: string, next: string): boolean {
+  const prev = previous.trim();
+  const nxt = next.trim();
+  if (!prev || !nxt) return false;
+  if (!/[\d٠-٩]/u.test(prev)) return false;
+  return /^[\d٠-٩]/u.test(nxt) || /^[\d٠-٩\s./-]+$/u.test(nxt);
+}
+
+/**
+ * Endpoint detection finished a sentence, and the next words are a new
+ * utterance. Phone numbers and spelling stay on the same line.
+ */
+function completedTurnSplit(current: SonioxXRow, nextText: string): boolean {
+  const previous = rowText(current);
+  if (!previous.trim() || !nextText.trim()) return false;
+  if (numericContinuation(previous, nextText)) return false;
+  if (gluedLetters(previous, nextText)) return false;
+  // A finished question or short reply is already the other person's cue.
+  // A statement opens the next line only after endpoint detection closes it,
+  // so one speaker can keep talking across "10. Ten what?".
+  if (endsQuestion(previous) || isShortAckText(previous)) return true;
+  return Boolean(current.ended && endsSpokenTurn(previous));
+}
+
+function otherSpeakerId(speaker: string | undefined): string {
+  return speaker === "2" ? "1" : "2";
+}
+
+function distinctSonioxSpeakers(ids: Iterable<string | undefined>): number {
+  const seen = new Set<string>();
+  for (const id of ids) {
+    if (id) seen.add(id);
+  }
+  return seen.size;
 }
 
 function languageChanged(rowLang: string | undefined, nextLang: string | undefined): boolean {
@@ -546,7 +598,8 @@ function shouldOpenNewRow(current: SonioxXRow, next: SonioxXRow, nextOrigMs?: nu
   );
   const langSplit = languageChanged(current.origLang, next.origLang) &&
     (!live || realLiveLanguageTurn(current, `${next.origFinal}${next.origPartial}`));
-  return speakerChanged || unlabeledReply || speakerReturned || longPause || langSplit;
+  const turnSplit = completedTurnSplit(current, rowText(next));
+  return speakerChanged || unlabeledReply || speakerReturned || longPause || langSplit || turnSplit;
 }
 
 function spokenLiveTokens(tokens: Token[]): Token[] {
@@ -586,7 +639,34 @@ export function stabilizeLiveTokens(previous: Token[], next: Token[]): Token[] {
 function withInheritedLiveSpeaker(last: SonioxXRow | undefined, live: SonioxXRow): SonioxXRow {
   if (!last?.speaker || live.speaker) return live;
   if (isShortAckText(`${live.origFinal}${live.origPartial}`)) return live;
+  if (completedTurnSplit(last, rowText(live))) return live;
   return { ...live, speaker: last.speaker };
+}
+
+/**
+ * When both same-language talkers kept one Soniox speaker id, a finished
+ * question or short reply means the next live words are the other person.
+ */
+function withCollapsedLiveSpeaker(
+  committed: SonioxXRow[],
+  live: SonioxXRow,
+  liveTokens: Token[],
+): SonioxXRow {
+  const last = committed[committed.length - 1];
+  if (!last) return live;
+  const collapsed = distinctSonioxSpeakers([
+    ...committed.map((row) => row.sonioxSpeaker),
+    ...liveTokens.map((token) => speakerId(token)),
+  ]) <= 1;
+  if (!collapsed || !completedTurnSplit(last, rowText(live))) return live;
+  if (languageChanged(last.origLang, live.origLang)) return live;
+  const twoParty = new Set(committed.map((row) => row.speaker).filter(Boolean)).size > 1;
+  const otherTurn = twoParty || endsQuestion(rowText(last)) || isShortAckText(rowText(last));
+  return {
+    ...live,
+    speaker: otherTurn ? otherSpeakerId(last.speaker) : last.speaker || live.speaker,
+    sonioxSpeaker: live.sonioxSpeaker || speakerId(liveTokens.find((token) => speakerId(token)) ?? { text: "", confidence: 1, is_final: false }),
+  };
 }
 
 function mergeLiveRow(base: SonioxXRow, live: SonioxXRow): SonioxXRow {
@@ -597,7 +677,9 @@ function mergeLiveRow(base: SonioxXRow, live: SonioxXRow): SonioxXRow {
     origLang: base.origLang || live.origLang,
     transLang: base.transLang || live.transLang,
     speaker: base.speaker || live.speaker,
+    sonioxSpeaker: base.sonioxSpeaker || live.sonioxSpeaker,
     lastOrigMs: live.lastOrigMs ?? base.lastOrigMs,
+    ended: live.ended ?? base.ended,
   };
 }
 
@@ -623,7 +705,11 @@ export function attachNonFinalRows(finalized: SonioxXRow[], nonFinalTokens: Toke
   if (live.length === 0) return withStableLiveRowIds(committed, out);
   if (out.length === 0) return withStableLiveRowIds(committed, live);
   const last = out[out.length - 1]!;
-  const firstLive = withInheritedLiveSpeaker(last, live[0]!);
+  const firstLive = withCollapsedLiveSpeaker(
+    out,
+    withInheritedLiveSpeaker(last, live[0]!),
+    nonFinalTokens,
+  );
   live = [firstLive, ...live.slice(1)];
   if (shouldOpenNewRow(last, firstLive, firstLive.lastOrigMs, true)) {
     return withStableLiveRowIds(committed, [...out, ...live]);
@@ -659,10 +745,15 @@ export function rowsFromSonioxTokens(tokens: Token[], opts?: { liveHypothesis?: 
   let seq = 0;
   const speakers = effectiveSpokenSpeakers(tokens);
   const liveHypothesis = Boolean(opts?.liveHypothesis);
+  const diarizationCollapsed = distinctSonioxSpeakers(speakers) <= 1;
+  let twoParty = false;
+  let lastTurnWasQuestion = false;
+  let lastTurnWasAnswer = false;
 
-  const openRow = (speaker?: string): SonioxXRow => {
+  const openRow = (speaker?: string, sonioxSpeaker?: string): SonioxXRow => {
     seq += 1;
     current = emptyRow(`sx-${seq}`, speaker);
+    current.sonioxSpeaker = sonioxSpeaker;
     rows.push(current);
     return current;
   };
@@ -670,10 +761,37 @@ export function rowsFromSonioxTokens(tokens: Token[], opts?: { liveHypothesis?: 
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i]!;
     if (!token.text) continue;
-    if (token.text === "<end>") continue;
+    if (token.text === "<end>") {
+      if (current) current.ended = true;
+      continue;
+    }
 
     if (!isTranslationToken(token)) {
-      const speaker = speakers[i];
+      const sonioxSpeaker = speakers[i];
+      let speaker = sonioxSpeaker;
+      const turnSplit = Boolean(current && completedTurnSplit(current, token.text));
+      const sameLanguageTurn = Boolean(
+        current && !languageChanged(current.origLang, spokenLang(token)),
+      );
+      if (current && turnSplit && diarizationCollapsed && sameLanguageTurn) {
+        const previous = rowText(current);
+        const otherTurn = twoParty || lastTurnWasQuestion || lastTurnWasAnswer || endsQuestion(previous) || isShortAckText(previous);
+        if (sonioxSpeaker && current.sonioxSpeaker && sonioxSpeaker !== current.sonioxSpeaker) {
+          speaker = sonioxSpeaker;
+        } else if (sonioxSpeaker && !current.sonioxSpeaker) {
+          // The labeled speaker is talking again after an unlabeled reply.
+          speaker = sonioxSpeaker;
+        } else if (!sonioxSpeaker && isShortAckText(token.text)) {
+          // Keep an unlabeled short reply off both neighboring speakers.
+          speaker = undefined;
+        } else {
+          const previousSpeaker = current.speaker || current.sonioxSpeaker || sonioxSpeaker || "1";
+          speaker = otherTurn ? otherSpeakerId(previousSpeaker) : previousSpeaker;
+        }
+        if (otherTurn) twoParty = true;
+      } else if (!speaker && current?.speaker && !turnSplit) {
+        speaker = current.speaker;
+      }
       const speakerChanged = Boolean(current && speaker && current.speaker && speaker !== current.speaker);
       const speakerReturned = Boolean(current && !current.speaker && speaker);
       const ms = tokenAudioMs(token);
@@ -711,12 +829,18 @@ export function rowsFromSonioxTokens(tokens: Token[], opts?: { liveHypothesis?: 
         speakerReturned ||
         longPause ||
         langChanged ||
-        translationOnly
+        translationOnly ||
+        (!midWord && turnSplit)
       ) {
-        current = openRow(speaker);
+        if (current && rowText(current).trim()) {
+          lastTurnWasQuestion = endsQuestion(rowText(current));
+          lastTurnWasAnswer = twoParty && !lastTurnWasQuestion;
+        }
+        current = openRow(speaker, sonioxSpeaker);
       } else if (!current.speaker && speaker) {
         current.speaker = speaker;
       }
+      if (!current.sonioxSpeaker && sonioxSpeaker) current.sonioxSpeaker = sonioxSpeaker;
       if (!current.origLang && token.language && (lang || !/\p{L}/u.test(token.text))) {
         current.origLang = token.language;
       }
