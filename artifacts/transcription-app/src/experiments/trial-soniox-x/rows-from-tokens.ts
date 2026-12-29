@@ -153,10 +153,10 @@ function effectiveSpokenSpeakers(tokens: Token[]): (string | undefined)[] {
  * A new bubble opens for:
  * - a new speaker (real diarization turn)
  * - the same speaker after a 10s pause
- * - a spoken-language change (Soniox LID tags every token:
- *   https://soniox.com/docs/stt/concepts/language-identification). Phone audio
- *   often gives both talkers one speaker id, so language is the reliable turn signal.
- *   Tokens without letters (digits, punctuation) never switch the language.
+ * The same speaker can mix English and Arabic in one turn. Soniox tags each
+ * token with a language, and that language change stays in the same bubble.
+ * https://docs.soniox.com/stt/concepts/speaker-diarization
+ * https://docs.soniox.com/stt/concepts/language-identification
  *
  * A short word that just repeated ("10", "okay", or the same word glued
  * on again) does not open another bubble and does not keep stacking.
@@ -201,10 +201,6 @@ function continuesWord(previous: string, next: string): boolean {
   if (/^[\s\p{P}]/u.test(next)) return false;
   const bare = next.replace(/\s/g, "");
   return bare.length > 0 && bare.length <= 2;
-}
-
-function languageChanged(rowLang: string | undefined, nextLang: string | undefined): boolean {
-  return Boolean(rowLang && nextLang && langBase(rowLang) !== langBase(nextLang));
 }
 
 /**
@@ -707,7 +703,7 @@ function shouldOpenNewRow(current: SonioxXRow, next: SonioxXRow, nextOrigMs?: nu
       typeof current.lastOrigMs === "number" &&
       nextOrigMs - current.lastOrigMs >= SAME_SPEAKER_PAUSE_MS,
   );
-  return speakerChanged || longPause || languageChanged(current.origLang, next.origLang);
+  return speakerChanged || longPause;
 }
 
 function mergeLiveRow(base: SonioxXRow, live: SonioxXRow): SonioxXRow {
@@ -809,9 +805,8 @@ export function rowsFromSonioxTokens(tokens: Token[]): SonioxXRow[] {
       // Subword pieces ("H"+"ello", "البن"+"ك") must stay one word even if LID
       // flips language on the last letter. Soniox tokens are subwords:
       // https://soniox.com/docs/translation/stt-translation
-      const langChanged = Boolean(current && !midWord && languageChanged(current.origLang, lang));
       const translationOnly = Boolean(current && !rowHasOriginal(current) && rowHasVisibleText(current));
-      if (!current || (!midWord && speakerChanged) || longPause || langChanged || translationOnly) {
+      if (!current || (!midWord && speakerChanged) || longPause || translationOnly) {
         current = openRow(speaker);
       } else if (!current.speaker && speaker) {
         current.speaker = speaker;
