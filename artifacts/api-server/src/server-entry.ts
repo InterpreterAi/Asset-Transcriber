@@ -19,7 +19,6 @@ import { scheduleTrialActiveReminderJob } from "./lib/trial-active-reminder-job.
 import { scheduleSecurityWatchJob } from "./lib/security-watch/job.js";
 import { initInterpreterGlossaries } from "./lib/interpreter-glossary.js";
 import { initProtectedTerms } from "./lib/protected-terms.js";
-import { mirrorAllAdminGlossaryOnStartup } from "./lib/mirror-admin-glossary.js";
 import { isTrialLoginBlocked } from "./lib/trial-login-block.js";
 import { isGlobalAccessBlocked } from "./lib/global-access-block.js";
 import { setPriority } from "node:os";
@@ -696,7 +695,6 @@ async function main() {
   await clearStaleSessions();
   await backfillOpenSessionsHetznerMtLanes();
   await ensureAdminUser();
-  await mirrorAllAdminGlossaryOnStartup();
   await initStripe();
 
   if (isTrialLoginBlocked()) {

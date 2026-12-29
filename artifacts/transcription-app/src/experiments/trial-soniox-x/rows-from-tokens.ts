@@ -28,13 +28,9 @@ function emptyRow(id: string, speaker?: string): SonioxXRow {
 }
 
 function speakerId(token: Token): string | undefined {
-  return normalizeSpeaker(token.speaker);
-}
-
-function normalizeSpeaker(speaker: string | number | undefined): string | undefined {
-  if (speaker == null || speaker === "") return undefined;
-  const trimmed = String(speaker).trim();
-  return trimmed || undefined;
+  const s = token.speaker;
+  if (s == null || s === "") return undefined;
+  return String(s);
 }
 
 function langBase(code: string | undefined): string {
@@ -101,35 +97,13 @@ function effectiveSpokenSpeakers(tokens: Token[]): (string | undefined)[] {
     return undefined;
   };
 
-  const langAt = (k: number): string | undefined => spokenLang(tokens[orig[k]!]!);
-  const labeledLangBefore = (k: number): string | undefined => {
-    for (let j = k; j >= 0; j--) {
-      if (speakerId(tokens[orig[j]!]!)) return langAt(j);
-    }
-    return undefined;
-  };
-  const labeledLangAfter = (k: number): string | undefined => {
-    for (let j = k; j < orig.length; j++) {
-      if (speakerId(tokens[orig[j]!]!)) return langAt(j);
-    }
-    return undefined;
-  };
-
   for (let k = 0; k < orig.length; k++) {
     if (assigned[k]) continue;
     const prev = k > 0 ? labeledBefore(k - 1) : undefined;
     const next = k + 1 < orig.length ? labeledAt(k + 1) : undefined;
-    const lang = langAt(k);
-    const prevLang = k > 0 ? labeledLangBefore(k - 1) : undefined;
-    const nextLang = k + 1 < orig.length ? labeledLangAfter(k + 1) : undefined;
-    const sameAsPrev = !lang || !prevLang || lang === prevLang;
-    const sameAsNext = !lang || !nextLang || lang === nextLang;
-    // Unlabeled words join the next speaker only in that speaker's language.
-    // An Arabic turn must not take the English speaker's color.
-    if (prev && next && prev !== next && sameAsNext) assigned[k] = next;
-    else if (prev && next && sameAsPrev) assigned[k] = prev;
-    else if (next && sameAsNext) assigned[k] = next;
-    else if (prev && sameAsPrev) assigned[k] = prev;
+    if (prev && next && prev !== next) assigned[k] = next;
+    else if (prev && next) assigned[k] = prev;
+    else assigned[k] = next ?? prev;
   }
 
   for (let pass = 0; pass < 3; pass++) {
@@ -221,38 +195,6 @@ function continuesWord(previous: string, next: string): boolean {
   return bare.length > 0 && bare.length <= 2;
 }
 
-/** Same word glued across tokens, including a longer piece such as "ere". */
-function gluedLetters(previous: string, next: string): boolean {
-  if (!previous || !next) return false;
-  if (/[\s\p{P}]$/u.test(previous)) return false;
-  if (/^[\s\p{P}]/u.test(next)) return false;
-  return /\p{L}|\p{N}/u.test(next);
-}
-
-function letterScript(text: string): string | undefined {
-  if (/\p{Script=Arabic}/u.test(text)) return "arab";
-  if (/\p{Script=Latin}/u.test(text)) return "latn";
-  if (/\p{Script=Cyrillic}/u.test(text)) return "cyrl";
-  if (/\p{Script=Han}/u.test(text)) return "han";
-  if (/\p{L}/u.test(text)) return "other";
-  return undefined;
-}
-
-/**
- * Live language tags flip on a letter or a short word. A real other-language
- * turn uses another script, a longer phrase, or starts after the last line ended.
- */
-function realLiveLanguageTurn(current: SonioxXRow, nextText: string): boolean {
-  const previous = `${current.origFinal}${current.origPartial}`;
-  const prevScript = letterScript(previous);
-  const nextScript = letterScript(nextText);
-  if (prevScript && nextScript && prevScript !== nextScript) return true;
-  const words = nextText.trim().split(/\s+/u).filter(Boolean);
-  if (words.length >= 2) return true;
-  if (/[.!?؟。…]["']?$/u.test(previous.trim()) && words.length >= 1) return true;
-  return false;
-}
-
 function languageChanged(rowLang: string | undefined, nextLang: string | undefined): boolean {
   return Boolean(rowLang && nextLang && langBase(rowLang) !== langBase(nextLang));
 }
@@ -266,69 +208,28 @@ function languageChanged(rowLang: string | undefined, nextLang: string | undefin
  * onto the previous sentence.
  * https://soniox.com/docs/stt/rt/real-time-translation
  */
-function rowHasTranslation(row: SonioxXRow): boolean {
-  return Boolean(row.transFinal || row.transPartial);
-}
-
-/** A new turn, not a same-breath language split such as WhatsApp inside Arabic. */
-function openedAsNewTurn(earlier: SonioxXRow, later: SonioxXRow): boolean {
-  if (earlier.speaker && later.speaker && earlier.speaker !== later.speaker) return true;
-  return (
-    typeof earlier.lastOrigMs === "number" &&
-    typeof later.lastOrigMs === "number" &&
-    later.lastOrigMs - earlier.lastOrigMs >= SAME_SPEAKER_PAUSE_MS
-  );
-}
-
 function translationTargetIndex(rows: readonly SonioxXRow[], token: Token): number {
   const source = sourceLang(token);
   const target = langBase(token.language);
-  const lastIndex = rows.length - 1;
-  const last = rows[lastIndex];
-
-  // A late translation belongs to the earlier line that is still waiting,
-  // when the newest line is a new turn. A language split inside one sentence
-  // still keeps the translation on the last fragment.
-  let waiting = -1;
-  if (source) {
-    waiting = rows.findIndex(
-      (row) => langBase(row.origLang) === source && rowHasOriginal(row) && !rowHasTranslation(row),
-    );
-  } else if (target) {
-    waiting = rows.findIndex((row) => {
-      const orig = langBase(row.origLang);
-      return rowHasOriginal(row) && !rowHasTranslation(row) && Boolean(orig) && orig !== target;
-    });
-  }
-  if (
-    waiting >= 0 &&
-    waiting < lastIndex &&
-    last &&
-    rowHasOriginal(last) &&
-    !rowHasTranslation(last) &&
-    openedAsNewTurn(rows[waiting]!, last)
-  ) {
-    return waiting;
-  }
-
-  if (last && rowHasOriginal(last) && !rowHasTranslation(last)) {
+  const last = rows[rows.length - 1];
+  if (last && rowHasOriginal(last) && !last.transFinal && !last.transPartial) {
     const orig = langBase(last.origLang);
     if (!orig || (source && orig === source) || (target && orig !== target)) {
-      return lastIndex;
+      return rows.length - 1;
     }
   }
   if (source) {
-    for (let i = lastIndex; i >= 0; i--) {
+    for (let i = rows.length - 1; i >= 0; i--) {
       if (langBase(rows[i]!.origLang) === source && rowHasOriginal(rows[i]!)) return i;
     }
   }
   if (target) {
-    for (let i = lastIndex; i >= 0; i--) {
+    for (let i = rows.length - 1; i >= 0; i--) {
       const orig = langBase(rows[i]!.origLang);
       if (orig && orig !== target) return i;
     }
   }
-  return lastIndex;
+  return rows.length - 1;
 }
 
 /**
@@ -344,21 +245,11 @@ function unitKey(unit: string): string {
   return unit.replace(/[\p{P}\p{S}\p{M}]+/gu, "").toLowerCase();
 }
 
-/**
- * Repeat detection only. "حسن" and "حسنًا" are the same stuck Okay loop,
- * even though a single "حسن" is not treated as an acknowledgement.
- */
-function collapseWordKey(word: string): string {
-  const bare = unitKey(word);
-  if (bare === "حسن") return "حسنا";
-  return bare;
-}
-
 /** Quiet-audio loop words. A real "yes, yes" stays; a wall of them does not. */
 const ACK_KEYS = new Set([
   "yes", "yeah", "yep", "yup", "ya",
   "ok", "okay", "okey",
-  "no", "nope", "nah", "لا",
+  "no", "nope", "nah",
   "mhm", "uh", "um", "ah", "oh", "hmm", "mm", "aha",
   "نعم", "أجل", "ايوه", "ايوة", "حاضر", "حاضرة", "حسنا", "تمام", "اوكي",
 ]);
@@ -376,308 +267,13 @@ function shouldCollapseRun(key: string, run: number): boolean {
   return false;
 }
 
-/** Same short answer in English or Arabic. A stuck "No." / "لا." loop uses one key. */
-const ACK_LOOP_KEY: Record<string, string> = {
-  no: "no",
-  nope: "no",
-  لا: "no",
-  yes: "yes",
-  yeah: "yes",
-  yep: "yes",
-  yup: "yes",
-  نعم: "yes",
-  أجل: "yes",
-  ايوه: "yes",
-  ايوة: "yes",
-  okay: "ok",
-  ok: "ok",
-  okey: "ok",
-  تمام: "ok",
-  اوكي: "ok",
-  حسنا: "ok",
-};
-
-function ackLoopKey(text: string): string | null {
-  const words = text.trim().split(/[\s\p{P}\p{S}]+/u).filter(Boolean);
-  if (words.length === 0) return null;
-  const mapped = words.map((word) => ACK_LOOP_KEY[unitKey(word)] ?? "");
-  if (mapped.some((key) => !key)) return null;
-  if (mapped.some((key) => key !== mapped[0])) return null;
-  return mapped[0] ?? null;
-}
-
 function loopKey(text: string): string | null {
-  const ack = ackLoopKey(text);
-  if (ack) return `ack:${ack}`;
   const words = text.trim().split(/[\s\p{P}\p{S}]+/u).filter(Boolean);
   if (words.length === 0 || words.length > SHORT_LOOP_MAX_WORDS) return null;
   const key = words.join("").toLowerCase();
   if (!key || key.length > SHORT_LOOP_MAX_CHARS) return null;
   if (!/[\p{L}\p{N}]/u.test(key)) return null;
   return key;
-}
-
-/** Same short loop, including حسن / حسنًا spelling drift in the translation column. */
-function repeatLoopKey(text: string): string | null {
-  const words = text.trim().split(/[\s\p{P}\p{S}]+/u).filter(Boolean);
-  if (words.length === 0 || words.length > SHORT_LOOP_MAX_WORDS) return null;
-  const keys = words.map((word) => collapseWordKey(word));
-  if (keys.some((key) => !key)) return null;
-  if (keys.every((key) => key === "حسنا" || ACK_LOOP_KEY[key] === "ok")) return "ack:ok";
-  return loopKey(text);
-}
-
-function phraseWords(text: string): string[] {
-  return text
-    .trim()
-    .split(/[\s\p{P}\p{S}]+/u)
-    .filter(Boolean)
-    .map((word) => word.toLowerCase());
-}
-
-/** Same short phrase said again and again, with or without periods. */
-function repeatedShortPhrase(text: string): { key: string; count: number; unitWords: number } | null {
-  const words = phraseWords(text);
-  if (words.length < 4) return null;
-  for (let size = Math.min(SHORT_LOOP_MAX_WORDS, Math.floor(words.length / 4)); size >= 1; size--) {
-    if (words.length % size !== 0) continue;
-    const count = words.length / size;
-    if (count < 4) continue;
-    const unit = words.slice(0, size).join(" ");
-    const key = repeatLoopKey(unit);
-    if (!key) continue;
-    let same = true;
-    for (let copy = 1; copy < count && same; copy++) {
-      const next = words.slice(copy * size, copy * size + size).join(" ");
-      if (repeatLoopKey(next) !== key) same = false;
-    }
-    if (same) return { key, count, unitWords: size };
-  }
-  return null;
-}
-
-function collapseRepeatedShortPhrases(text: string): string {
-  const chunks = text.split(/(?<=[.!?؟。！？])/u);
-  if (chunks.length >= 4) {
-    const kept: string[] = [];
-    let collapsed = false;
-    let i = 0;
-    while (i < chunks.length) {
-      const key = repeatLoopKey(chunks[i] ?? "");
-      let j = i + 1;
-      while (j < chunks.length && key && repeatLoopKey(chunks[j] ?? "") === key) j += 1;
-      if (key && j - i >= 4) {
-        kept.push(chunks[i]!);
-        collapsed = true;
-      } else {
-        for (let k = i; k < j; k++) kept.push(chunks[k]!);
-      }
-      i = j;
-    }
-    if (collapsed) return kept.join("");
-  }
-
-  const repeated = repeatedShortPhrase(text);
-  if (!repeated) return text;
-  const raw = text.trim().split(/\s+/u).filter(Boolean);
-  const kept = raw.slice(0, repeated.unitWords).join(" ");
-  const lead = text.match(/^\s*/u)?.[0] ?? "";
-  const tail = text.match(/\s*$/u)?.[0] ?? "";
-  return `${lead}${kept}${tail}`;
-}
-
-/**
- * Drop a stuck acknowledgement loop before it fills the transcript.
- * Two copies stay, so a real second "No." is kept. The third and later
- * copies, including "لا" for "No.", are dropped with their translations
- * until other speech arrives.
- */
-export function dropRepeatedAckFinals(tokens: Token[]): Token[] {
-  const out: Token[] = [];
-  let lastAck: string | null = null;
-  let keptAck = 0;
-  let dropping = false;
-  for (const token of tokens) {
-    if (!token.text || token.text === "<end>") {
-      if (!dropping) out.push(token);
-      continue;
-    }
-    if (token.translation_status === "translation") {
-      if (!dropping) out.push(token);
-      continue;
-    }
-    if (!/\p{L}/u.test(token.text)) {
-      if (!dropping) out.push(token);
-      continue;
-    }
-    const key = ackLoopKey(token.text);
-    if (key && key === lastAck) {
-      keptAck += 1;
-      if (keptAck > 2) {
-        dropping = true;
-        continue;
-      }
-      dropping = false;
-      out.push(token);
-      continue;
-    }
-    dropping = false;
-    lastAck = key;
-    keptAck = key ? 1 : 0;
-    out.push(token);
-  }
-  return dropRepeatedTranslationFinals(dropRepeatedShortPhraseFinals(out));
-}
-
-/** One finished short translation copy. "حسنًا حسنًا" is two copies, not one phrase. */
-function translationCopyKey(text: string): string | null {
-  const words = phraseWords(text);
-  if (words.length === 1) return repeatLoopKey(text);
-  if (words.length !== 2) return null;
-  const first = repeatLoopKey(words[0] ?? "");
-  const second = repeatLoopKey(words[1] ?? "");
-  if (first && first === second) return null;
-  return repeatLoopKey(text);
-}
-
-/**
- * Originals can stay still while Soniox keeps finalizing the same short
- * translation ("حسنًا", "حسن"). Keep the first two copies, then drop later
- * translation copies until new original speech arrives.
- */
-function dropRepeatedTranslationFinals(tokens: Token[]): Token[] {
-  const out: Token[] = [];
-  let ackKey: string | null = null;
-  let ackKept = 0;
-  let awaitingTranslation = false;
-  let origBuf = "";
-  let buf: Token[] = [];
-
-  const flush = (drop: boolean) => {
-    if (!drop) out.push(...buf);
-    buf = [];
-  };
-
-  const closeOriginal = () => {
-    if (!origBuf.trim()) return;
-    awaitingTranslation = true;
-    const key = repeatLoopKey(origBuf);
-    const ack = key?.startsWith("ack:") ? key : null;
-    if (!ack || ack !== ackKey) {
-      ackKey = ack;
-      ackKept = 0;
-    }
-    origBuf = "";
-  };
-
-  const decideBuffer = () => {
-    const text = buf.map((token) => token.text ?? "").join("");
-    const key = translationCopyKey(text);
-    if (!key || !key.startsWith("ack:")) {
-      flush(false);
-      if (text.trim()) {
-        awaitingTranslation = false;
-        ackKey = null;
-        ackKept = 0;
-      }
-      return;
-    }
-    let drop = false;
-    if (awaitingTranslation) {
-      awaitingTranslation = false;
-      if (key === ackKey) ackKept += 1;
-      else {
-        ackKey = key;
-        ackKept = 1;
-      }
-    } else if (key === ackKey) {
-      ackKept += 1;
-      drop = ackKept > 2;
-    } else {
-      ackKey = key;
-      ackKept = 1;
-    }
-    flush(drop);
-  };
-
-  for (const token of tokens) {
-    if (!token.text || token.text === "<end>") {
-      if (buf.length > 0) decideBuffer();
-      closeOriginal();
-      out.push(token);
-      continue;
-    }
-    if (token.translation_status !== "translation") {
-      if (buf.length > 0) decideBuffer();
-      if (/\p{L}/u.test(token.text)) origBuf += token.text;
-      out.push(token);
-      continue;
-    }
-    if (origBuf.trim()) closeOriginal();
-    const pending = buf.map((item) => item.text ?? "").join("");
-    if (buf.length > 0 && translationCopyKey(pending)) decideBuffer();
-    buf.push(token);
-    const text = buf.map((item) => item.text ?? "").join("");
-    if (translationCopyKey(text)) continue;
-    if (phraseWords(text).length > SHORT_LOOP_MAX_WORDS) {
-      flush(false);
-      awaitingTranslation = false;
-      ackKey = null;
-      ackKept = 0;
-    }
-  }
-  if (buf.length > 0) decideBuffer();
-  return out;
-}
-
-function spokenOriginalText(tokens: Token[]): string {
-  return tokens
-    .filter((token) => token.text && token.text !== "<end>" && token.translation_status !== "translation")
-    .map((token) => token.text)
-    .join("");
-}
-
-/**
- * "All right." is two words, so the acknowledgement drop never sees it.
- * Soniox can still finalize that same short phrase again and again.
- * Keep the first two finished copies. Drop later copies until other speech arrives.
- */
-function dropRepeatedShortPhraseFinals(tokens: Token[]): Token[] {
-  const out: Token[] = [];
-  let lastKey: string | null = null;
-  let kept = 0;
-  let dropping = false;
-  let utterance: Token[] = [];
-
-  const finishUtterance = (endToken?: Token) => {
-    const text = spokenOriginalText(utterance);
-    const key = loopKey(text) ?? repeatedShortPhrase(text)?.key ?? null;
-    let dropThis = false;
-    if (key && key === lastKey) {
-      kept += 1;
-      dropThis = kept > 2;
-    } else if (text.trim()) {
-      lastKey = key;
-      kept = key ? 1 : 0;
-    }
-    dropping = dropThis;
-    if (!dropThis) {
-      out.push(...utterance);
-      if (endToken) out.push(endToken);
-    }
-    utterance = [];
-  };
-
-  for (const token of tokens) {
-    if (token.text === "<end>") {
-      if (dropping && utterance.length === 0) continue;
-      finishUtterance(token);
-      continue;
-    }
-    utterance.push(token);
-  }
-  if (utterance.length > 0) finishUtterance();
-  return out;
 }
 
 /**
@@ -700,9 +296,9 @@ function collapseStutter(text: string): string {
     let collapsed = false;
     let i = 0;
     while (i < parts.length) {
-      const key = collapseWordKey(parts[i] ?? "");
+      const key = unitKey(parts[i] ?? "");
       let j = i + 1;
-      while (j < parts.length && key && collapseWordKey(parts[j] ?? "") === key) j += 1;
+      while (j < parts.length && key && unitKey(parts[j] ?? "") === key) j += 1;
       if (shouldCollapseRun(key, j - i)) {
         kept.push(parts[i]!);
         collapsed = true;
@@ -721,27 +317,7 @@ function collapseStutter(text: string): string {
     if (unit && /[\p{L}\p{N}]/u.test(unit)) return `${lead}${unit}${tail}`;
   }
 
-  const gluedTail = collapseGluedRepeatTail(core);
-  if (gluedTail !== core) return `${lead}${gluedTail}${tail}`;
-
-  const phrases = collapseRepeatedShortPhrases(text);
-  if (phrases !== text) return phrases;
-
   return text;
-}
-
-/** "الآن. حسنًاحسنًاحسنًا" keeps one copy. Two glued copies stay. */
-function collapseGluedRepeatTail(core: string): string {
-  const match = /^(.*?)([\p{L}\p{M}]{2,16}?)\2{2,}$/u.exec(core);
-  if (!match) return core;
-  const unit = match[2] ?? "";
-  if (!unit || !/[\p{L}\p{N}]/u.test(unit)) return core;
-  return `${match[1] ?? ""}${unit}`;
-}
-
-/** Display safety net for either column, including a polished translation. */
-export function calmSonioxXRepeatedText(text: string): string {
-  return collapseStutter(text);
 }
 
 function rowOrigText(row: SonioxXRow): string {
@@ -794,58 +370,14 @@ function calmRepeatedShortRows(rows: SonioxXRow[]): SonioxXRow[] {
   return out;
 }
 
-function shouldOpenNewRow(current: SonioxXRow, next: SonioxXRow, nextOrigMs?: number, live = false): boolean {
+function shouldOpenNewRow(current: SonioxXRow, next: SonioxXRow, nextOrigMs?: number): boolean {
   const speakerChanged = Boolean(current.speaker && next.speaker && current.speaker !== next.speaker);
   const longPause = Boolean(
     typeof nextOrigMs === "number" &&
       typeof current.lastOrigMs === "number" &&
       nextOrigMs - current.lastOrigMs >= SAME_SPEAKER_PAUSE_MS,
   );
-  const langSplit = languageChanged(current.origLang, next.origLang) &&
-    (!live || realLiveLanguageTurn(current, `${next.origFinal}${next.origPartial}`));
-  return speakerChanged || longPause || langSplit;
-}
-
-function spokenLiveTokens(tokens: Token[]): Token[] {
-  return tokens.filter((token) => token.text && token.text !== "<end>" && token.translation_status !== "translation");
-}
-
-function spokenLiveText(tokens: Token[]): string {
-  return spokenLiveTokens(tokens).map((token) => token.text).join("");
-}
-
-/**
- * Live partials are replaced every response. If the same unfinished words come
- * back with a different speaker or language tag, keep the earlier tags so the
- * line and its color do not jump.
- */
-export function stabilizeLiveTokens(previous: Token[], next: Token[]): Token[] {
-  if (previous.length === 0 || next.length === 0) return next;
-  const prevText = spokenLiveText(previous);
-  const nextText = spokenLiveText(next);
-  if (!prevText || !nextText) return next;
-  const continues = nextText === prevText || nextText.startsWith(prevText) || prevText.startsWith(nextText);
-  if (!continues) return next;
-  const prevSpoken = spokenLiveTokens(previous);
-  const anchorSpeaker = prevSpoken.map((token) => speakerId(token)).find(Boolean);
-  const anchorLang = prevSpoken.map((token) => token.language).find(Boolean);
-  if (!anchorSpeaker && !anchorLang) return next;
-  return next.map((token) => {
-    if (!token.text || token.text === "<end>" || token.translation_status === "translation") return token;
-    return {
-      ...token,
-      speaker: anchorSpeaker ?? token.speaker,
-      language: anchorLang ?? token.language,
-    };
-  });
-}
-
-function withInheritedLiveSpeaker(last: SonioxXRow | undefined, live: SonioxXRow): SonioxXRow {
-  if (!last?.speaker || live.speaker) return live;
-  // A new language turn is the other party until Soniox labels them.
-  // Do not paint Arabic with the English speaker's color.
-  if (languageChanged(last.origLang, live.origLang)) return live;
-  return { ...live, speaker: last.speaker };
+  return speakerChanged || longPause || languageChanged(current.origLang, next.origLang);
 }
 
 function mergeLiveRow(base: SonioxXRow, live: SonioxXRow): SonioxXRow {
@@ -865,13 +397,10 @@ function mergeLiveRow(base: SonioxXRow, live: SonioxXRow): SonioxXRow {
  * dense tab-audio partials do not rebuild the committed transcript.
  */
 export function attachNonFinalRows(finalized: SonioxXRow[], nonFinalTokens: Token[]): SonioxXRow[] {
-  // Committed rows are already calmed. Do not collapse the live hypothesis away:
-  // the speaker is still talking, and hiding that partial makes the word flash off.
-  const committed = calmRepeatedShortRows(finalized);
-  if (nonFinalTokens.length === 0) return committed;
-  let live = rowsFromSonioxTokens(nonFinalTokens, { liveHypothesis: true }).filter(rowHasVisibleText);
-  if (live.length === 0) return committed;
-  const out = committed.slice();
+  if (nonFinalTokens.length === 0) return calmRepeatedShortRows(finalized);
+  let live = rowsFromSonioxTokens(nonFinalTokens).filter(rowHasVisibleText);
+  if (live.length === 0) return calmRepeatedShortRows(finalized);
+  const out = finalized.slice();
   // A live translation with no original belongs to an already-final original.
   const lead = live[0]!;
   if (!rowHasOriginal(lead) && out.length > 0) {
@@ -879,70 +408,21 @@ export function attachNonFinalRows(finalized: SonioxXRow[], nonFinalTokens: Toke
     out[idx] = mergeLiveRow(out[idx]!, lead);
     live = live.slice(1);
   }
-  if (live.length === 0) return bindSpeakersByLanguage(withStableLiveRowIds(committed, out)).map(calmStutterInRow);
-  if (out.length === 0) return bindSpeakersByLanguage(withStableLiveRowIds(committed, live)).map(calmStutterInRow);
+  if (live.length === 0) return calmRepeatedShortRows(out);
+  if (out.length === 0) return calmRepeatedShortRows(live);
   const last = out[out.length - 1]!;
-  const firstLive = withInheritedLiveSpeaker(last, live[0]!);
-  live = [firstLive, ...live.slice(1)];
-  if (shouldOpenNewRow(last, firstLive, firstLive.lastOrigMs, true)) {
-    return bindSpeakersByLanguage(withStableLiveRowIds(committed, [...out, ...live])).map(calmStutterInRow);
+  const firstLive = live[0]!;
+  if (shouldOpenNewRow(last, firstLive, firstLive.lastOrigMs)) {
+    return calmRepeatedShortRows([...out, ...live]);
   }
-  return bindSpeakersByLanguage(
-    withStableLiveRowIds(committed, [...out.slice(0, -1), mergeLiveRow(last, firstLive), ...live.slice(1)]),
-  ).map(calmStutterInRow);
+  return calmRepeatedShortRows([...out.slice(0, -1), mergeLiveRow(last, firstLive), ...live.slice(1)]);
 }
 
-/**
- * One color per party. If Arabic was unlabeled and speaker 2 later appears on
- * Arabic, those Arabic lines take speaker 2 so the color stays fixed.
- * Two speakers in the same language stay separate.
- */
-function bindSpeakersByLanguage(rows: SonioxXRow[]): SonioxXRow[] {
-  const speakersByLang = new Map<string, Set<string>>();
-  for (const row of rows) {
-    const lang = langBase(row.origLang);
-    if (!row.speaker || !lang) continue;
-    const set = speakersByLang.get(lang) ?? new Set<string>();
-    set.add(row.speaker);
-    speakersByLang.set(lang, set);
-  }
-  return rows.map((row) => {
-    if (row.speaker) return row;
-    const lang = langBase(row.origLang);
-    const speakers = lang ? speakersByLang.get(lang) : undefined;
-    if (!speakers || speakers.size !== 1) return row;
-    return { ...row, speaker: [...speakers][0] };
-  });
-}
-
-/**
- * Live rows are rebuilt from the current partial tokens, so their ids restart
- * at sx-1. React keys the transcript by row id. A live word then reuses the
- * first committed row, flashes onto that line, and disappears.
- * Live ids stay live-1, live-2 while the speaker is still talking.
- */
-function withStableLiveRowIds(finalized: SonioxXRow[], rows: SonioxXRow[]): SonioxXRow[] {
-  const committedIds = new Set(finalized.map((row) => row.id));
-  const seen = new Set<string>();
-  let liveSeq = 0;
-  return rows.map((row) => {
-    if (committedIds.has(row.id) && !seen.has(row.id)) {
-      seen.add(row.id);
-      return row;
-    }
-    liveSeq += 1;
-    const id = `live-${liveSeq}`;
-    seen.add(id);
-    return { ...row, id };
-  });
-}
-
-export function rowsFromSonioxTokens(tokens: Token[], opts?: { liveHypothesis?: boolean }): SonioxXRow[] {
+export function rowsFromSonioxTokens(tokens: Token[]): SonioxXRow[] {
   const rows: SonioxXRow[] = [];
   let current: SonioxXRow | null = null;
   let seq = 0;
   const speakers = effectiveSpokenSpeakers(tokens);
-  const liveHypothesis = Boolean(opts?.liveHypothesis);
 
   const openRow = (speaker?: string): SonioxXRow => {
     seq += 1;
@@ -974,23 +454,9 @@ export function rowsFromSonioxTokens(tokens: Token[], opts?: { liveHypothesis?: 
       // Subword pieces ("H"+"ello", "البن"+"ك") must stay one word even if LID
       // flips language on the last letter. Soniox tokens are subwords:
       // https://soniox.com/docs/translation/stt-translation
-      const glued = Boolean(
-        current && gluedLetters(`${current.origFinal}${current.origPartial}`, token.text),
-      );
-      const langChanged = Boolean(
-        current &&
-          !midWord &&
-          languageChanged(current.origLang, lang) &&
-          (!liveHypothesis || (!glued && realLiveLanguageTurn(current, token.text))),
-      );
+      const langChanged = Boolean(current && !midWord && languageChanged(current.origLang, lang));
       const translationOnly = Boolean(current && !rowHasOriginal(current) && rowHasVisibleText(current));
-      if (
-        !current ||
-        (!midWord && speakerChanged) ||
-        longPause ||
-        langChanged ||
-        translationOnly
-      ) {
+      if (!current || (!midWord && speakerChanged) || longPause || langChanged || translationOnly) {
         current = openRow(speaker);
       } else if (!current.speaker && speaker) {
         current.speaker = speaker;
@@ -1017,14 +483,12 @@ export function rowsFromSonioxTokens(tokens: Token[], opts?: { liveHypothesis?: 
   }
 
   return calmRepeatedShortRows(
-    bindSpeakersByLanguage(
-      rows.filter(
-        (row) =>
-          row.origFinal ||
-          row.origPartial ||
-          row.transFinal ||
-          row.transPartial,
-      ),
+    rows.filter(
+      (row) =>
+        row.origFinal ||
+        row.origPartial ||
+        row.transFinal ||
+        row.transPartial,
     ),
   );
 }
@@ -1035,13 +499,6 @@ export const ROW_STRIPE_COLOR_CLASSES = [
   "bg-emerald-500",
   "bg-violet-500",
   "bg-rose-500",
-  "bg-cyan-500",
-  "bg-orange-500",
-  "bg-lime-500",
-  "bg-fuchsia-500",
-  "bg-teal-500",
-  "bg-indigo-500",
-  "bg-pink-500",
 ] as const;
 
 export const RTL_LANGS = new Set(["ar", "he", "fa", "ur", "yi", "dv", "ku", "ps", "ug", "sd"]);
@@ -1055,11 +512,9 @@ export function snapshotLinesFromSonioxXRows(rows: SonioxXRow[]): {
   transcriptLines: string[];
   translationLines: string[];
 } {
-  const transcriptLines = rows.map((r) => calmSonioxXRepeatedText(`${r.origFinal}${r.origPartial}`));
+  const transcriptLines = rows.map((r) => `${r.origFinal}${r.origPartial}`);
   const translationLines = rows.map((r) =>
-    calmSonioxXRepeatedText(
-      applyFaithfulMeaningFixes(`${r.origFinal}${r.origPartial}`, `${r.transFinal}${r.transPartial}`),
-    ),
+    applyFaithfulMeaningFixes(`${r.origFinal}${r.origPartial}`, `${r.transFinal}${r.transPartial}`),
   );
   while (translationLines.length < transcriptLines.length) translationLines.push("");
   while (transcriptLines.length < translationLines.length) transcriptLines.push("");
@@ -1072,7 +527,7 @@ export function snapshotLinesFromSonioxXRows(rows: SonioxXRow[]): {
  * Different speakers still rotate.
  */
 export function stripeSlotKey(speaker: string | undefined, _origLang?: string | undefined): string {
-  return normalizeSpeaker(speaker) || "unknown";
+  return (speaker ?? "").trim() || "unknown";
 }
 
 /**

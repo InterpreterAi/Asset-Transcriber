@@ -65,13 +65,7 @@ import {
   type ScriptReadingMode,
 } from "./script-reading";
 import { applyFaithfulMeaningFixes } from "./meaning-locks";
-import {
-  glossaryForPolishLine,
-  shouldRequestSonioxXPolish,
-  sonioxXPolishKey,
-  sonioxXPolishTargetLang,
-} from "./polish-bubble";
-import { langDir, attachNonFinalRows, calmSonioxXRepeatedText, rowsFromSonioxTokens, snapshotLinesFromSonioxXRows, stripeClassesForRows, type SonioxXRow } from "./rows-from-tokens";
+import { langDir, attachNonFinalRows, rowsFromSonioxTokens, snapshotLinesFromSonioxXRows, stripeClassesForRows, type SonioxXRow } from "./rows-from-tokens";
 import {
   flushAdminSessionTranscriptDownload,
   isAdminTranscriptDownloadOwner,
@@ -240,15 +234,13 @@ const SonioxXTranscriptRow = memo(function SonioxXTranscriptRow({
   readingReady: boolean;
   readingFailed: boolean;
 }) {
-  const origJoined = `${row.origFinal}${row.origPartial}`;
-  const orig = calmSonioxXRepeatedText(origJoined);
-  const origCollapsed = orig !== origJoined;
-  const transRaw = calmSonioxXRepeatedText(`${row.transFinal}${row.transPartial}`);
+  const orig = `${row.origFinal}${row.origPartial}`;
+  const transRaw = `${row.transFinal}${row.transPartial}`;
   // Option A: pin against the FULL local glossary (not just the 9.9k Soniox
   // session slice). Apply on live partials too so glossary wording shows as
   // soon as the original phrase is present — not only after finalize.
   const transPinned = applyExactGlossaryPins(orig, transRaw, pinPairs);
-  const trans = calmSonioxXRepeatedText(applyFaithfulMeaningFixes(orig, transPinned));
+  const trans = applyFaithfulMeaningFixes(orig, transPinned);
   const origDir = dominantBidiDir(orig, langDir(row.origLang));
   const transDir = dominantBidiDir(trans, langDir(row.transLang));
   const showReading = readingMode !== "off";
@@ -290,14 +282,12 @@ const SonioxXTranscriptRow = memo(function SonioxXTranscriptRow({
                 dir={origDir}
                 style={{ textAlign: origDir === "rtl" ? "right" : "left", unicodeBidi: "isolate" }}
               >
-                <BidiText text={origCollapsed ? orig : row.origFinal} baseDir={origDir} className="workspace-selectable-text" />
-                {origCollapsed ? null : (
-                  <BidiText
-                    text={row.origPartial}
-                    baseDir={origDir}
-                    className="text-muted-foreground/70 italic workspace-selectable-text"
-                  />
-                )}
+                <BidiText text={row.origFinal} baseDir={origDir} className="workspace-selectable-text" />
+                <BidiText
+                  text={row.origPartial}
+                  baseDir={origDir}
+                  className="text-muted-foreground/70 italic workspace-selectable-text"
+                />
               </p>
             ) : null}
             {showReading ? (
@@ -358,7 +348,6 @@ const SonioxXTranscriptRow = memo(function SonioxXTranscriptRow({
   prev.row.transPartial === next.row.transPartial &&
   prev.row.origLang === next.row.origLang &&
   prev.row.transLang === next.row.transLang &&
-  prev.row.speaker === next.row.speaker &&
   prev.readingMode === next.readingMode &&
   prev.readingFamily === next.readingFamily &&
   prev.readingReady === next.readingReady &&
@@ -677,7 +666,6 @@ export default function TrialSonioxXWorkspace() {
     onSpeechActivity: () => {
       resetInactivityRef.current?.();
     },
-    getInputLevel: () => meterHandleRef.current?.getLevel() ?? 0,
   });
 
   const recording = isActiveState(state) || reconnecting;
@@ -786,7 +774,6 @@ export default function TrialSonioxXWorkspace() {
       await fetch("/api/transcription/session/stop", {
         method: "POST",
         credentials: "include",
-        keepalive: true,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ...presenceFields(sid), durationSeconds }),
       });
@@ -903,26 +890,6 @@ export default function TrialSonioxXWorkspace() {
   }, [state, reconnecting, closeBillingSession, releaseTabShare, stopOwnedMic]);
 
   useEffect(() => {
-    const closeOnLeave = () => {
-      const sid = sessionIdRef.current;
-      if (!sid) return;
-      const startedAt = startTimeRef.current;
-      const durationSeconds = startedAt
-        ? Math.max(0, Math.floor((Date.now() - startedAt) / 1000))
-        : 0;
-      void fetch("/api/transcription/session/stop", {
-        method: "POST",
-        credentials: "include",
-        keepalive: true,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...presenceFields(sid), durationSeconds }),
-      });
-    };
-    window.addEventListener("pagehide", closeOnLeave);
-    return () => window.removeEventListener("pagehide", closeOnLeave);
-  }, []);
-
-  useEffect(() => {
     return () => {
       tabShareEpochRef.current += 1;
       stopTranscription({ immediate: true });
@@ -990,83 +957,14 @@ export default function TrialSonioxXWorkspace() {
     () => attachNonFinalRows(finalRows, nonFinalTokens),
     [finalRows, nonFinalTokens],
   );
-  const [polishMap, setPolishMap] = useState<Record<string, string>>({});
-  const polishRequestedRef = useRef(new Set<string>());
-  const polishEndCountRef = useRef(0);
-  const displayRows = useMemo(
-    () =>
-      rows.map((row, index) => {
-        const polished = polishMap[sonioxXPolishKey(row, index)];
-        if (!polished || row.origPartial) return row;
-        return { ...row, transFinal: calmSonioxXRepeatedText(polished), transPartial: "" };
-      }),
-    [polishMap, rows],
-  );
-  const rowStripeClasses = useMemo(() => stripeClassesForRows(displayRows), [displayRows]);
-  rowsRef.current = displayRows;
+  const rowStripeClasses = useMemo(() => stripeClassesForRows(rows), [rows]);
+  rowsRef.current = rows;
   langARef.current = langA;
   langBRef.current = langB;
   workspaceThemeRef.current = workspaceTheme;
   workspaceFontPxRef.current = workspaceFontPx;
   layoutStackedRef.current = layoutStacked;
-  const hasTranscript = displayRows.length > 0;
-
-  useEffect(() => {
-    if (finalTokens.length === 0) {
-      polishRequestedRef.current.clear();
-      polishEndCountRef.current = 0;
-      setPolishMap({});
-    }
-  }, [finalTokens.length]);
-
-  useEffect(() => {
-    if (!recording || nonFinalTokens.length > 0) return;
-    const endCount = finalTokens.reduce((count, token) => count + (token.text === "<end>" ? 1 : 0), 0);
-    if (endCount <= polishEndCountRef.current) return;
-    polishEndCountRef.current = endCount;
-
-    finalRows.forEach((row, index) => {
-      const original = row.origFinal.trim();
-      if (!original || row.origPartial || !shouldRequestSonioxXPolish(original)) return;
-      const key = sonioxXPolishKey(row, index);
-      if (polishRequestedRef.current.has(key)) return;
-      polishRequestedRef.current.add(key);
-      const langs = sonioxXPolishTargetLang(row.origLang, languageA.code, languageB.code);
-      const draft = `${row.transFinal}${row.transPartial}`.trim();
-      void fetch("/api/soniox-x/polish", {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          original,
-          draft,
-          sourceLang: langs.sourceLang,
-          targetLang: langs.targetLang,
-          glossary: glossaryForPolishLine(original, pinPairs),
-        }),
-      })
-        .then(async (res) => {
-          const data = (await res.json()) as { translation?: string | null };
-          const translation = typeof data.translation === "string" ? data.translation.trim() : "";
-          if (!res.ok || !translation) {
-            polishRequestedRef.current.delete(key);
-            return;
-          }
-          setPolishMap((prev) => ({ ...prev, [key]: translation }));
-        })
-        .catch(() => {
-          polishRequestedRef.current.delete(key);
-        });
-    });
-  }, [
-    finalRows,
-    finalTokens,
-    languageA.code,
-    languageB.code,
-    nonFinalTokens.length,
-    pinPairs,
-    recording,
-  ]);
+  const hasTranscript = rows.length > 0;
 
   useEffect(() => {
     const micDev = devices.find((d) => d.deviceId === selectedDeviceId);
@@ -1839,7 +1737,7 @@ export default function TrialSonioxXWorkspace() {
             >
               {hasTranscript && (
                 <div className="[overflow-anchor:none] workspace-selectable-root">
-                  {displayRows.map((row, index) => (
+                  {rows.map((row, index) => (
                     <SonioxXTranscriptRow
                       key={row.id}
                       row={row}

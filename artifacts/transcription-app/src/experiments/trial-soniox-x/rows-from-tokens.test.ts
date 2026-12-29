@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Token } from "@soniox/speech-to-text-web";
-import { attachNonFinalRows, dropRepeatedAckFinals, rowsFromSonioxTokens, snapshotLinesFromSonioxXRows, ROW_STRIPE_COLOR_CLASSES, stabilizeLiveTokens, stripeClassesForRows, stripeSlotKey } from "./rows-from-tokens";
+import { attachNonFinalRows, rowsFromSonioxTokens, snapshotLinesFromSonioxXRows, ROW_STRIPE_COLOR_CLASSES, stripeClassesForRows, stripeSlotKey } from "./rows-from-tokens";
 
 function tok(partial: Partial<Token> & Pick<Token, "text"> & { source_language?: string }): Token {
   return {
@@ -121,71 +121,6 @@ describe("rowsFromSonioxTokens", () => {
       ["ar", " آلاف عطتني.", "She gave me thousands."],
       ["en", " Okay.", " حسنًا."],
     ]);
-  });
-
-  it("keeps a late translation on the earlier line when the next line is the same language", () => {
-    const rows = rowsFromSonioxTokens([
-      tok({
-        text: "بقع زرقاء وتشققات في الجلد.",
-        speaker: "1",
-        language: "ar",
-        translation_status: "original",
-        start_ms: 1000,
-        end_ms: 4000,
-      }),
-      tok({
-        text: "آخر.",
-        speaker: "1",
-        language: "ar",
-        translation_status: "original",
-        start_ms: 15000,
-        end_ms: 15400,
-      }),
-      tok({
-        text: "blue spots appearing and cracks in the skin.",
-        speaker: "1",
-        language: "en",
-        translation_status: "translation",
-        source_language: "ar",
-      }),
-    ]);
-    expect(rows).toHaveLength(2);
-    expect(rows[0]).toMatchObject({
-      origFinal: "بقع زرقاء وتشققات في الجلد.",
-      transFinal: "blue spots appearing and cracks in the skin.",
-    });
-    expect(rows[1]).toMatchObject({ origFinal: "آخر.", transFinal: "" });
-  });
-
-  it("keeps a late translation on the earlier English line when Okay opens next", () => {
-    const rows = rowsFromSonioxTokens([
-      tok({
-        text: "Don't. That's not the number. Don't.",
-        speaker: "1",
-        language: "en",
-        translation_status: "original",
-        start_ms: 1000,
-        end_ms: 3000,
-      }),
-      tok({
-        text: "Okay.",
-        speaker: "1",
-        language: "en",
-        translation_status: "original",
-        start_ms: 14000,
-        end_ms: 14500,
-      }),
-      tok({
-        text: "لا. هذا ليس الرقم. لا.",
-        speaker: "1",
-        language: "ar",
-        translation_status: "translation",
-        source_language: "en",
-      }),
-    ]);
-    expect(rows).toHaveLength(2);
-    expect(rows[0]?.transFinal).toBe("لا. هذا ليس الرقم. لا.");
-    expect(rows[1]).toMatchObject({ origFinal: "Okay.", transFinal: "" });
   });
 
   it("puts a late translation on its own original, not on the newer row", () => {
@@ -407,85 +342,6 @@ describe("rowsFromSonioxTokens", () => {
     expect(rows[1]?.origFinal).toBe("Hi everyone.");
   });
 
-  it("collapses a stuck No and لا loop and keeps a later real No", () => {
-    const rows = rowsFromSonioxTokens([
-      tok({ text: "Yes or no?", speaker: "1", language: "en", translation_status: "original" }),
-      tok({ text: "نعم أم لا؟", speaker: "1", language: "ar", translation_status: "translation" }),
-      tok({ text: "No.", speaker: "2", language: "en", translation_status: "original" }),
-      tok({ text: "لا.", speaker: "2", language: "ar", translation_status: "translation" }),
-      tok({ text: "لا.", speaker: "2", language: "ar", translation_status: "original" }),
-      tok({ text: "No.", speaker: "2", language: "en", translation_status: "translation" }),
-      tok({ text: "لا. لا. لا.", speaker: "3", language: "ar", translation_status: "original" }),
-      tok({ text: "No. No. No.", speaker: "3", language: "en", translation_status: "translation" }),
-      tok({ text: "The vaccine is tomorrow.", speaker: "1", language: "en", translation_status: "original" }),
-      tok({ text: "اللقاح غدًا.", speaker: "1", language: "ar", translation_status: "translation" }),
-      tok({ text: "No.", speaker: "2", language: "en", translation_status: "original" }),
-      tok({ text: "لا.", speaker: "2", language: "ar", translation_status: "translation" }),
-    ]);
-    expect(rows.map((r) => r.origFinal)).toEqual([
-      "Yes or no?",
-      "No.",
-      "The vaccine is tomorrow.",
-      "No.",
-    ]);
-  });
-
-  it("collapses a stuck All right wall and keeps the next real sentence", () => {
-    const tokens: Token[] = [
-      tok({ text: "Keep breathing.", speaker: "1", language: "en", translation_status: "original" }),
-      tok({ text: " استمر في التنفس.", speaker: "1", language: "ar", translation_status: "translation" }),
-      tok({ text: "<end>", speaker: "1" }),
-    ];
-    for (let i = 0; i < 8; i++) {
-      tokens.push(tok({ text: " All right.", speaker: "1", language: "en", translation_status: "original" }));
-      tokens.push(tok({ text: " حسنًا.", speaker: "1", language: "ar", translation_status: "translation" }));
-      tokens.push(tok({ text: "<end>", speaker: "1" }));
-    }
-    tokens.push(tok({ text: " Temperature is 97.6.", speaker: "1", language: "en", translation_status: "original" }));
-    const kept = dropRepeatedAckFinals(tokens);
-    const spoken = rowsFromSonioxTokens(kept).map((row) => row.origFinal).join(" ");
-    expect(spoken).toContain("Keep breathing.");
-    expect(spoken).toContain("Temperature is 97.6.");
-    expect(spoken.match(/All right/g)?.length ?? 0).toBeLessThanOrEqual(2);
-    expect(kept.filter((token) => token.text?.includes("All right")).length).toBe(2);
-  });
-
-  it("collapses All right repeated inside one bubble", () => {
-    const rows = rowsFromSonioxTokens([
-      tok({
-        text: "All right. All right. All right. All right. All right. All right.",
-        speaker: "1",
-        language: "en",
-        translation_status: "original",
-      }),
-    ]);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]?.origFinal.trim()).toBe("All right.");
-  });
-
-  it("keeps two real All right lines", () => {
-    const rows = rowsFromSonioxTokens([
-      tok({ text: "All right.", speaker: "1", language: "en", translation_status: "original" }),
-      tok({ text: "<end>", speaker: "1" }),
-      tok({ text: " All right.", speaker: "1", language: "en", translation_status: "original" }),
-    ]);
-    expect(rows.map((row) => row.origFinal.trim()).join(" ")).toBe("All right. All right.");
-  });
-
-  it("stops a stuck acknowledgement loop from growing the token list", () => {
-    const tokens = dropRepeatedAckFinals([
-      tok({ text: "No.", speaker: "1", language: "en", translation_status: "original" }),
-      tok({ text: "لا.", speaker: "1", language: "ar", translation_status: "translation" }),
-      tok({ text: "لا.", speaker: "2", language: "ar", translation_status: "original" }),
-      tok({ text: "No.", speaker: "2", language: "en", translation_status: "translation" }),
-      tok({ text: "لا.", speaker: "3", language: "ar", translation_status: "original" }),
-      tok({ text: "No.", speaker: "3", language: "en", translation_status: "translation" }),
-      tok({ text: "No.", speaker: "1", language: "en", translation_status: "original" }),
-      tok({ text: "لا.", speaker: "1", language: "ar", translation_status: "translation" }),
-    ]);
-    expect(tokens.map((token) => token.text)).toEqual(["No.", "لا.", "لا.", "No."]);
-  });
-
   it("keeps one bubble when a short word is finalized again and again", () => {
     const rows = rowsFromSonioxTokens([
       tok({ text: "10.", speaker: "1", language: "en", translation_status: "original" }),
@@ -553,106 +409,6 @@ describe("rowsFromSonioxTokens", () => {
       }),
     ]);
     expect(rows[0]?.origFinal).toBe("Yesterday and today, she cried. Yes. Yes. Yes. أنا، أنا، أنا، كما تعلم.");
-  });
-
-  it("stops a mixed حسنًا translation wall and keeps the real sentence", () => {
-    const wall =
-      "حسنًا. لهذه بعض أدوية الصباح لأعطيها إياها الآن. حسنًا. حسنًا حسنًا حسنًا حسن حسنًا حسنًا حسن حسنًا حسنًا حسنًا حسنًا";
-    const rows = rowsFromSonioxTokens([
-      tok({
-        text: "Okay. I have some morning meds to give her right now. Okay.",
-        speaker: "1",
-        language: "en",
-        translation_status: "original",
-      }),
-      tok({ text: wall, speaker: "1", language: "ar", translation_status: "translation" }),
-    ]);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]?.origFinal).toBe("Okay. I have some morning meds to give her right now. Okay.");
-    expect(rows[0]?.transFinal).toBe("حسنًا. لهذه بعض أدوية الصباح لأعطيها إياها الآن. حسنًا.");
-  });
-
-  it("drops later translation-only Okay copies and keeps the next real line", () => {
-    const tokens: Token[] = [
-      tok({
-        text: "Okay. I have some morning meds to give her right now.",
-        speaker: "1",
-        language: "en",
-        translation_status: "original",
-      }),
-      tok({
-        text: "حسنًا. لهذه بعض أدوية الصباح لأعطيها إياها الآن.",
-        speaker: "1",
-        language: "ar",
-        translation_status: "translation",
-      }),
-      tok({ text: "<end>", speaker: "1" }),
-    ];
-    for (let i = 0; i < 8; i++) {
-      tokens.push(tok({ text: i % 2 === 0 ? " حسنًا" : " حسن", speaker: "1", language: "ar", translation_status: "translation" }));
-      tokens.push(tok({ text: "<end>", speaker: "1" }));
-    }
-    tokens.push(tok({ text: " The dose is ready.", speaker: "1", language: "en", translation_status: "original" }));
-    tokens.push(tok({ text: " الجرعة جاهزة.", speaker: "1", language: "ar", translation_status: "translation" }));
-    const kept = dropRepeatedAckFinals(tokens);
-    const rows = rowsFromSonioxTokens(kept);
-    const spoken = rows.map((row) => row.origFinal).join(" ");
-    const translated = rows.map((row) => row.transFinal).join(" ");
-    expect(spoken).toContain("morning meds");
-    expect(spoken).toContain("The dose is ready.");
-    expect(translated).toContain("الجرعة جاهزة.");
-    expect(translated.match(/حسنًا|حسن/g)?.length ?? 0).toBeLessThanOrEqual(3);
-  });
-
-  it("collapses a glued حسنًا tail after a real translation", () => {
-    const rows = rowsFromSonioxTokens([
-      tok({ text: "Okay. I have some morning meds.", speaker: "1", language: "en", translation_status: "original" }),
-      tok({
-        text: `حسنًا. لهذه بعض أدوية الصباح. ${"حسنًا".repeat(12)}`,
-        speaker: "1",
-        language: "ar",
-        translation_status: "translation",
-      }),
-    ]);
-    expect(rows[0]?.transFinal).toBe("حسنًا. لهذه بعض أدوية الصباح. حسنًا");
-  });
-
-  it("drops a repeated Okay translation even when it arrives after the spoken copy", () => {
-    const stream: Token[] = [
-      tok({ text: "Keep breathing.", speaker: "1", language: "en", translation_status: "original" }),
-      tok({ text: "استمر في التنفس.", speaker: "1", language: "ar", translation_status: "translation" }),
-      tok({ text: "<end>", speaker: "1" }),
-    ];
-    for (let i = 0; i < 6; i++) {
-      stream.push(tok({ text: " Okay.", speaker: "1", language: "en", translation_status: "original" }));
-      stream.push(tok({ text: i % 2 ? " حسن" : " حسنًا.", speaker: "1", language: "ar", translation_status: "translation" }));
-      stream.push(tok({ text: "<end>", speaker: "1" }));
-    }
-    stream.push(tok({ text: " Temperature is 97.6.", speaker: "1", language: "en", translation_status: "original" }));
-    stream.push(tok({ text: " الحرارة 97.6.", speaker: "1", language: "ar", translation_status: "translation" }));
-    let kept: Token[] = [];
-    for (const token of stream) kept = dropRepeatedAckFinals(kept.concat([token]));
-    const rows = rowsFromSonioxTokens(kept);
-    const spoken = rows.map((row) => row.origFinal).join(" ");
-    const translated = rows.map((row) => row.transFinal).join(" ");
-    expect(spoken).toContain("Keep breathing.");
-    expect(spoken).toContain("Temperature is 97.6.");
-    expect(spoken.match(/Okay/g)?.length ?? 0).toBeLessThanOrEqual(2);
-    expect(translated.match(/حسنًا|حسن/g)?.length ?? 0).toBeLessThanOrEqual(2);
-  });
-
-  it("keeps two real حسنًا translations and one spoken حسن", () => {
-    const rows = rowsFromSonioxTokens([
-      tok({ text: "Okay.", speaker: "1", language: "en", translation_status: "original" }),
-      tok({ text: "حسنًا.", speaker: "1", language: "ar", translation_status: "translation" }),
-      tok({ text: "<end>", speaker: "1" }),
-      tok({ text: " Okay.", speaker: "1", language: "en", translation_status: "original" }),
-      tok({ text: " حسنًا.", speaker: "1", language: "ar", translation_status: "translation" }),
-      tok({ text: "حسن", speaker: "2", language: "ar", translation_status: "original" }),
-      tok({ text: "Hassan", speaker: "2", language: "en", translation_status: "translation" }),
-    ]);
-    expect(rows.map((row) => row.origFinal.trim()).join(" ")).toContain("حسن");
-    expect(rows.map((row) => row.transFinal.trim()).join(" ")).toContain("حسنًا. حسنًا.");
   });
 
   it("shows the same short word again after real speech", () => {
@@ -744,27 +500,6 @@ describe("attachNonFinalRows", () => {
     ]);
     expect(live).toHaveLength(2);
     expect(live[1]?.origPartial).toBe("عشرة آلاف");
-    expect(live[0]?.id).toBe("sx-1");
-    expect(live[1]?.id).toBe("live-1");
-    const grown = attachNonFinalRows(finalized, [
-      tok({ text: "عشرة آلاف جنيه", speaker: "1", language: "ar", translation_status: "original", is_final: false }),
-    ]);
-    expect(grown[1]?.id).toBe("live-1");
-    expect(grown[1]?.origPartial).toBe("عشرة آلاف جنيه");
-  });
-
-  it("does not open a live bubble for another لا after a final No", () => {
-    const finalized = rowsFromSonioxTokens([
-      tok({ text: "No.", speaker: "2", language: "en", translation_status: "original" }),
-      tok({ text: "لا.", speaker: "2", language: "ar", translation_status: "translation" }),
-    ]);
-    const live = attachNonFinalRows(finalized, [
-      tok({ text: "لا.", speaker: "3", language: "ar", translation_status: "original", is_final: false }),
-      tok({ text: "No.", speaker: "3", language: "en", translation_status: "translation", is_final: false }),
-    ]);
-    expect(live[0]?.origFinal).toBe("No.");
-    expect(live.some((row) => `${row.origFinal}${row.origPartial}`.includes("لا"))).toBe(true);
-    expect(new Set(live.map((row) => row.id)).size).toBe(live.length);
   });
 
   it("does not open a live bubble for another copy of the same short word", () => {
@@ -775,25 +510,10 @@ describe("attachNonFinalRows", () => {
     const live = attachNonFinalRows(finalized, [
       tok({ text: "10", speaker: "2", language: "en", translation_status: "original", is_final: false }),
     ]);
+    expect(live).toHaveLength(1);
     expect(live[0]?.origFinal).toBe("10");
-    expect(live.some((row) => `${row.origFinal}${row.origPartial}`.includes("10"))).toBe(true);
-    expect(live.map((row) => `${row.origFinal}${row.origPartial}`).join("")).toContain("10");
-    expect(new Set(live.map((row) => row.id)).size).toBe(live.length);
-  });
-
-  it("still writes the next sentence after a stuck Yes partial", () => {
-    const finalized = rowsFromSonioxTokens([
-      tok({ text: "I didn't catch you.", speaker: "1", language: "en", translation_status: "original" }),
-      tok({ text: "Yes.", speaker: "2", language: "en", translation_status: "original" }),
-    ]);
-    const stuck = attachNonFinalRows(finalized, [
-      tok({ text: "Yes.", language: "en", translation_status: "original", is_final: false }),
-    ]);
-    expect(stuck.some((row) => `${row.origFinal}${row.origPartial}`.includes("Yes."))).toBe(true);
-    const next = attachNonFinalRows(finalized, [
-      tok({ text: "Can you repeat the date?", speaker: "1", language: "en", translation_status: "original", is_final: false }),
-    ]);
-    expect(next.map((row) => `${row.origFinal}${row.origPartial}`).join(" ")).toContain("Can you repeat the date?");
+    expect(live[0]?.origPartial).toBe("");
+    expect(live[0]?.transFinal).toBe(" عشرة");
   });
 
   it("paints a live translation on its own final original, then continues the live row", () => {
@@ -852,29 +572,6 @@ describe("stripeClassesForRows", () => {
     expect(stripes[0]).toBe(stripes[1]);
   });
 
-  it("gives two English speakers different stripe colors", () => {
-    const rows = rowsFromSonioxTokens([
-      tok({ text: "Can you come tomorrow?", speaker: "1", language: "en", translation_status: "original" }),
-      tok({ text: "Yes, I can.", speaker: "2", language: "en", translation_status: "original" }),
-      tok({ text: "Thank you.", speaker: "1", language: "en", translation_status: "original" }),
-    ]);
-    expect(rows.map((r) => r.speaker)).toEqual(["1", "2", "1"]);
-    const stripes = stripeClassesForRows(rows);
-    expect(stripes[0]).toBe(stripes[2]);
-    expect(stripes[0]).not.toBe(stripes[1]);
-  });
-
-  it("keeps an unlabeled same-language reply on the current speaker color", () => {
-    const rows = rowsFromSonioxTokens([
-      tok({ text: "Have you had any pain?", speaker: "1", language: "en", translation_status: "original" }),
-      tok({ text: "No.", language: "en", translation_status: "original" }),
-      tok({ text: "Okay, and do you feel safe?", speaker: "1", language: "en", translation_status: "original" }),
-    ]);
-    expect(rows.every((row) => row.speaker === "1")).toBe(true);
-    const stripes = stripeClassesForRows(rows);
-    expect(new Set(stripes).size).toBe(1);
-  });
-
   it("uses distinct slots for different speakers", () => {
     const rows = [
       {
@@ -899,146 +596,5 @@ describe("stripeClassesForRows", () => {
     const stripes = stripeClassesForRows(rows);
     expect(stripes[0]).toBe(ROW_STRIPE_COLOR_CLASSES[0]);
     expect(stripes[1]).toBe(ROW_STRIPE_COLOR_CLASSES[1]);
-  });
-
-  it("gives every labeled speaker a color and keeps that color when they talk again", () => {
-    const rows = rowsFromSonioxTokens([
-      tok({ text: "First.", speaker: "1", language: "en", translation_status: "original" }),
-      tok({ text: "Second.", speaker: "2", language: "en", translation_status: "original" }),
-      tok({ text: "Third.", speaker: "3", language: "en", translation_status: "original" }),
-      tok({ text: "Back to first.", speaker: "1", language: "en", translation_status: "original" }),
-      tok({ text: "Back to second.", speaker: "2", language: "en", translation_status: "original" }),
-    ]);
-    expect(rows.map((r) => r.speaker)).toEqual(["1", "2", "3", "1", "2"]);
-    const stripes = stripeClassesForRows(rows);
-    expect(new Set(stripes.slice(0, 3)).size).toBe(3);
-    expect(stripes[0]).toBe(stripes[3]);
-    expect(stripes[1]).toBe(stripes[4]);
-    expect(stripes[0]).not.toBe(stripes[1]);
-    expect(stripes[1]).not.toBe(stripes[2]);
-  });
-
-  it("treats speaker 1 and speaker \"1\" as the same person", () => {
-    expect(stripeSlotKey("1")).toBe(stripeSlotKey(" 1 "));
-    const rows = [
-      {
-        id: "a",
-        speaker: "1",
-        origLang: "en",
-        origFinal: "Hello",
-        origPartial: "",
-        transFinal: "",
-        transPartial: "",
-      },
-      {
-        id: "b",
-        speaker: " 1 ",
-        origLang: "en",
-        origFinal: "Again",
-        origPartial: "",
-        transFinal: "",
-        transPartial: "",
-      },
-    ];
-    const stripes = stripeClassesForRows(rows);
-    expect(stripes[0]).toBe(stripes[1]);
-  });
-});
-
-describe("live tag flicker", () => {
-  it("keeps a live continuation on the same line when the language tag flips", () => {
-    const finals = [
-      tok({ text: "Hello", speaker: "1", language: "en", translation_status: "original" }),
-    ];
-    const finalized = rowsFromSonioxTokens(finals);
-    const english = attachNonFinalRows(finalized, [
-      tok({ text: " there", speaker: "1", language: "en", translation_status: "original", is_final: false }),
-    ]);
-    const flipped = attachNonFinalRows(finalized, [
-      tok({ text: " there", speaker: "1", language: "ar", translation_status: "original", is_final: false }),
-    ]);
-    expect(english).toHaveLength(1);
-    expect(flipped).toHaveLength(1);
-    expect(`${flipped[0]?.origFinal}${flipped[0]?.origPartial}`).toBe("Hello there");
-    expect(stripeClassesForRows(english)[0]).toBe(stripeClassesForRows(flipped)[0]);
-  });
-
-  it("keeps a split live word together when the last letters change language", () => {
-    const finalized = rowsFromSonioxTokens([
-      tok({ text: "Hello", speaker: "1", language: "en", translation_status: "original" }),
-    ]);
-    const live = attachNonFinalRows(finalized, [
-      tok({ text: " th", speaker: "1", language: "en", translation_status: "original", is_final: false }),
-      tok({ text: "ere", speaker: "1", language: "ar", translation_status: "original", is_final: false }),
-    ]);
-    expect(live).toHaveLength(1);
-    expect(`${live[0]?.origFinal}${live[0]?.origPartial}`).toBe("Hello there");
-  });
-
-  it("keeps the earlier live speaker when the same unfinished words change speaker", () => {
-    const previous = [
-      tok({ text: " there", speaker: "1", language: "en", translation_status: "original", is_final: false }),
-    ];
-    const next = [
-      tok({ text: " there", speaker: "2", language: "en", translation_status: "original", is_final: false }),
-    ];
-    const stable = stabilizeLiveTokens(previous, next);
-    expect(stable[0]?.speaker).toBe("1");
-    const finalized = rowsFromSonioxTokens([
-      tok({ text: "Hello", speaker: "1", language: "en", translation_status: "original" }),
-    ]);
-    const live = attachNonFinalRows(finalized, stable);
-    expect(live).toHaveLength(1);
-    expect(live[0]?.speaker).toBe("1");
-    expect(`${live[0]?.origFinal}${live[0]?.origPartial}`).toBe("Hello there");
-  });
-
-  it("still opens a live line when the other language actually starts", () => {
-    const finalized = rowsFromSonioxTokens([
-      tok({ text: "How much was there?", speaker: "1", language: "en", translation_status: "original" }),
-    ]);
-    const live = attachNonFinalRows(finalized, [
-      tok({ text: "عشرة آلاف", speaker: "1", language: "ar", translation_status: "original", is_final: false }),
-    ]);
-    expect(live).toHaveLength(2);
-    expect(live[1]?.origPartial).toBe("عشرة آلاف");
-  });
-
-  it("keeps English and Arabic parties on fixed colors for the whole call", () => {
-    const rows = rowsFromSonioxTokens([
-      tok({ text: "Like what? Sorry.", speaker: "1", language: "en", translation_status: "original" }),
-      tok({ text: "إيه؟", speaker: "2", language: "ar", translation_status: "original" }),
-      tok({ text: "I did not catch you.", speaker: "1", language: "en", translation_status: "original" }),
-      tok({ text: "نعم.", speaker: "2", language: "ar", translation_status: "original" }),
-    ]);
-    const stripes = stripeClassesForRows(rows);
-    expect(stripes[0]).toBe(stripes[2]);
-    expect(stripes[1]).toBe(stripes[3]);
-    expect(stripes[0]).not.toBe(stripes[1]);
-  });
-
-  it("does not paint an unlabeled Arabic turn with the English speaker color", () => {
-    const finalized = rowsFromSonioxTokens([
-      tok({ text: "Like what? Sorry.", speaker: "1", language: "en", translation_status: "original" }),
-    ]);
-    const live = attachNonFinalRows(finalized, [
-      tok({ text: "هل تسمعني؟", language: "ar", translation_status: "original", is_final: false }),
-    ]);
-    expect(live).toHaveLength(2);
-    expect(live[1]?.speaker).not.toBe("1");
-    const stripes = stripeClassesForRows(live);
-    expect(stripes[0]).not.toBe(stripes[1]);
-  });
-
-  it("keeps a live unlabeled continuation on the current speaker color", () => {
-    const finalized = rowsFromSonioxTokens([
-      tok({ text: "Hello", speaker: "1", language: "en", translation_status: "original" }),
-    ]);
-    const live = attachNonFinalRows(finalized, [
-      tok({ text: " there", language: "en", translation_status: "original", is_final: false }),
-    ]);
-    expect(live).toHaveLength(1);
-    expect(live[0]?.speaker).toBe("1");
-    expect(stripeClassesForRows(live)[0]).toBe(stripeClassesForRows(finalized)[0]);
   });
 });
