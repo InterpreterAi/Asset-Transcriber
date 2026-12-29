@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Token } from "@soniox/speech-to-text-web";
-import { attachNonFinalRows, rowsFromSonioxTokens, snapshotLinesFromSonioxXRows, ROW_STRIPE_COLOR_CLASSES, stripeClassesForRows, stripeSlotKey } from "./rows-from-tokens";
+import { attachNonFinalRows, dropRepeatedAckFinals, rowsFromSonioxTokens, snapshotLinesFromSonioxXRows, ROW_STRIPE_COLOR_CLASSES, stripeClassesForRows, stripeSlotKey } from "./rows-from-tokens";
 
 function tok(partial: Partial<Token> & Pick<Token, "text"> & { source_language?: string }): Token {
   return {
@@ -397,6 +397,67 @@ describe("rowsFromSonioxTokens", () => {
       "she cried. Yes. Okay. Yes. Okay. Perfect. Um, just follow up with her doctor.",
     );
     expect(rows[0]?.transFinal).toBe(" بكت. نعم. حسنًا. نعم. حسنًا. فقط تابعي مع الطبيبة.");
+  });
+
+  it("collapses All right repeated inside one bubble", () => {
+    const rows = rowsFromSonioxTokens([
+      tok({
+        text: "All right. All right. All right. All right. All right. All right.",
+        speaker: "1",
+        language: "en",
+        translation_status: "original",
+      }),
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.origFinal.trim()).toBe("All right.");
+  });
+
+  it("collapses a mixed Okay and All right wall in the original column", () => {
+    const rows = rowsFromSonioxTokens([
+      tok({
+        text: "Okay. Okay. All right. All right. All right. All right. Okay. Okay. Okay. Okay.",
+        speaker: "1",
+        language: "en",
+        translation_status: "original",
+      }),
+      tok({
+        text: " حسنًا. حسنًا. حسنًا. حسنًا. حسن. حسن. حسن. حسن.",
+        speaker: "1",
+        language: "ar",
+        translation_status: "translation",
+      }),
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.origFinal.trim()).toBe("Okay. Okay. All right. Okay.");
+    expect(rows[0]?.transFinal.trim()).toBe("حسنًا.");
+  });
+
+  it("keeps two real All right lines", () => {
+    const rows = rowsFromSonioxTokens([
+      tok({ text: "All right.", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: "<end>", speaker: "1" }),
+      tok({ text: " All right.", speaker: "1", language: "en", translation_status: "original" }),
+    ]);
+    expect(rows.map((row) => row.origFinal.trim()).join(" ")).toBe("All right. All right.");
+  });
+
+  it("drops a stuck All right loop from the token list and keeps the next sentence", () => {
+    const tokens: Token[] = [
+      tok({ text: "Keep breathing.", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: " استمر في التنفس.", speaker: "1", language: "ar", translation_status: "translation" }),
+      tok({ text: "<end>", speaker: "1" }),
+    ];
+    for (let i = 0; i < 8; i++) {
+      tokens.push(tok({ text: " All right.", speaker: "1", language: "en", translation_status: "original" }));
+      tokens.push(tok({ text: " حسنًا.", speaker: "1", language: "ar", translation_status: "translation" }));
+      tokens.push(tok({ text: "<end>", speaker: "1" }));
+    }
+    tokens.push(tok({ text: " Temperature is 97.6.", speaker: "1", language: "en", translation_status: "original" }));
+    const kept = dropRepeatedAckFinals(tokens);
+    const spoken = rowsFromSonioxTokens(kept).map((row) => row.origFinal).join(" ");
+    expect(spoken).toContain("Keep breathing.");
+    expect(spoken).toContain("Temperature is 97.6.");
+    expect(kept.filter((token) => token.text?.includes("All right")).length).toBe(2);
   });
 
   it("keeps a short real yes and a real repeated word", () => {

@@ -71,7 +71,7 @@ import {
   sonioxXPolishKey,
   sonioxXPolishTargetLang,
 } from "./polish-bubble";
-import { langDir, attachNonFinalRows, rowsFromSonioxTokens, snapshotLinesFromSonioxXRows, stripeClassesForRows, type SonioxXRow } from "./rows-from-tokens";
+import { langDir, attachNonFinalRows, calmSonioxXRepeatedText, rowsFromSonioxTokens, snapshotLinesFromSonioxXRows, stripeClassesForRows, type SonioxXRow } from "./rows-from-tokens";
 import {
   flushAdminSessionTranscriptDownload,
   isAdminTranscriptDownloadOwner,
@@ -672,6 +672,7 @@ export default function TrialSonioxXWorkspace() {
     onSpeechActivity: () => {
       resetInactivityRef.current?.();
     },
+    getInputLevel: () => meterHandleRef.current?.getLevel() ?? 0,
   });
 
   const recording = isActiveState(state) || reconnecting;
@@ -971,7 +972,7 @@ export default function TrialSonioxXWorkspace() {
       rows.map((row, index) => {
         const polished = polishMap[sonioxXPolishKey(row, index)];
         if (!polished || row.origPartial) return row;
-        return { ...row, transFinal: polished, transPartial: "" };
+        return { ...row, transFinal: calmSonioxXRepeatedText(polished), transPartial: "" };
       }),
     [polishMap, rows],
   );

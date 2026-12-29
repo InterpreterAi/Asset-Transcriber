@@ -249,7 +249,7 @@ function unitKey(unit: string): string {
 const ACK_KEYS = new Set([
   "yes", "yeah", "yep", "yup", "ya",
   "ok", "okay", "okey",
-  "no", "nope", "nah",
+  "no", "nope", "nah", "لا",
   "mhm", "uh", "um", "ah", "oh", "hmm", "mm", "aha",
   "نعم", "أجل", "ايوه", "ايوة", "حاضر", "حاضرة", "حسنا", "تمام", "اوكي",
 ]);
@@ -274,6 +274,305 @@ function loopKey(text: string): string | null {
   if (!key || key.length > SHORT_LOOP_MAX_CHARS) return null;
   if (!/[\p{L}\p{N}]/u.test(key)) return null;
   return key;
+}
+
+function collapseWordKey(word: string): string {
+  const bare = unitKey(word);
+  if (bare === "حسن") return "حسنا";
+  return bare;
+}
+
+/** Same short answer in English or Arabic. A stuck "No." / "لا." loop uses one key. */
+const ACK_LOOP_KEY: Record<string, string> = {
+  no: "no",
+  nope: "no",
+  لا: "no",
+  yes: "yes",
+  yeah: "yes",
+  yep: "yes",
+  yup: "yes",
+  نعم: "yes",
+  أجل: "yes",
+  ايوه: "yes",
+  ايوة: "yes",
+  okay: "ok",
+  ok: "ok",
+  okey: "ok",
+  تمام: "ok",
+  اوكي: "ok",
+  حسنا: "ok",
+};
+
+function ackLoopKey(text: string): string | null {
+  const words = text.trim().split(/[\s\p{P}\p{S}]+/u).filter(Boolean);
+  if (words.length === 0) return null;
+  const mapped = words.map((word) => ACK_LOOP_KEY[unitKey(word)] ?? "");
+  if (mapped.some((key) => !key)) return null;
+  if (mapped.some((key) => key !== mapped[0])) return null;
+  return mapped[0] ?? null;
+}
+
+/** Same short loop, including حسن / حسنًا spelling drift in the translation column. */
+function repeatLoopKey(text: string): string | null {
+  const words = text.trim().split(/[\s\p{P}\p{S}]+/u).filter(Boolean);
+  if (words.length === 0 || words.length > SHORT_LOOP_MAX_WORDS) return null;
+  const keys = words.map((word) => collapseWordKey(word));
+  if (keys.some((key) => !key)) return null;
+  if (keys.every((key) => key === "حسنا" || ACK_LOOP_KEY[key] === "ok")) return "ack:ok";
+  return loopKey(text);
+}
+
+function phraseWords(text: string): string[] {
+  return text
+    .trim()
+    .split(/[\s\p{P}\p{S}]+/u)
+    .filter(Boolean)
+    .map((word) => word.toLowerCase());
+}
+
+/** Same short phrase said again and again, with or without periods. */
+function repeatedShortPhrase(text: string): { key: string; count: number; unitWords: number } | null {
+  const words = phraseWords(text);
+  if (words.length < 4) return null;
+  for (let size = Math.min(SHORT_LOOP_MAX_WORDS, Math.floor(words.length / 4)); size >= 1; size--) {
+    if (words.length % size !== 0) continue;
+    const count = words.length / size;
+    if (count < 4) continue;
+    const unit = words.slice(0, size).join(" ");
+    const key = repeatLoopKey(unit);
+    if (!key) continue;
+    let same = true;
+    for (let copy = 1; copy < count && same; copy++) {
+      const next = words.slice(copy * size, copy * size + size).join(" ");
+      if (repeatLoopKey(next) !== key) same = false;
+    }
+    if (same) return { key, count, unitWords: size };
+  }
+  return null;
+}
+
+function collapseRepeatedShortPhrases(text: string): string {
+  const chunks = text.split(/(?<=[.!?؟。！？])/u);
+  if (chunks.length >= 4) {
+    const kept: string[] = [];
+    let collapsed = false;
+    let i = 0;
+    while (i < chunks.length) {
+      const key = repeatLoopKey(chunks[i] ?? "");
+      let j = i + 1;
+      while (j < chunks.length && key && repeatLoopKey(chunks[j] ?? "") === key) j += 1;
+      if (key && j - i >= 4) {
+        kept.push(chunks[i]!);
+        collapsed = true;
+      } else {
+        for (let k = i; k < j; k++) kept.push(chunks[k]!);
+      }
+      i = j;
+    }
+    if (collapsed) return kept.join("");
+  }
+
+  const repeated = repeatedShortPhrase(text);
+  if (!repeated) return text;
+  const raw = text.trim().split(/\s+/u).filter(Boolean);
+  const kept = raw.slice(0, repeated.unitWords).join(" ");
+  const lead = text.match(/^\s*/u)?.[0] ?? "";
+  const tail = text.match(/\s*$/u)?.[0] ?? "";
+  return `${lead}${kept}${tail}`;
+}
+
+function spokenOriginalText(tokens: Token[]): string {
+  return tokens
+    .filter((token) => token.text && token.text !== "<end>" && token.translation_status !== "translation")
+    .map((token) => token.text)
+    .join("");
+}
+
+/**
+ * "All right." is two words, so the acknowledgement drop never sees it.
+ * Soniox can still finalize that same short phrase again and again.
+ * Keep the first two finished copies. Drop later copies until other speech arrives.
+ */
+function dropRepeatedShortPhraseFinals(tokens: Token[]): Token[] {
+  const out: Token[] = [];
+  let lastKey: string | null = null;
+  let kept = 0;
+  let dropping = false;
+  let utterance: Token[] = [];
+
+  const finishUtterance = (endToken?: Token) => {
+    const text = spokenOriginalText(utterance);
+    const key = loopKey(text) ?? repeatedShortPhrase(text)?.key ?? null;
+    let dropThis = false;
+    if (key && key === lastKey) {
+      kept += 1;
+      dropThis = kept > 2;
+    } else if (text.trim()) {
+      lastKey = key;
+      kept = key ? 1 : 0;
+    }
+    dropping = dropThis;
+    if (!dropThis) {
+      out.push(...utterance);
+      if (endToken) out.push(endToken);
+    }
+    utterance = [];
+  };
+
+  for (const token of tokens) {
+    if (token.text === "<end>") {
+      if (dropping && utterance.length === 0) continue;
+      finishUtterance(token);
+      continue;
+    }
+    utterance.push(token);
+  }
+  if (utterance.length > 0) finishUtterance();
+  return out;
+}
+
+/** One finished short translation copy. "حسنًا حسنًا" is two copies, not one phrase. */
+function translationCopyKey(text: string): string | null {
+  const words = phraseWords(text);
+  if (words.length === 1) return repeatLoopKey(text);
+  if (words.length !== 2) return null;
+  const first = repeatLoopKey(words[0] ?? "");
+  const second = repeatLoopKey(words[1] ?? "");
+  if (first && first === second) return null;
+  return repeatLoopKey(text);
+}
+
+/**
+ * Originals can stay still while Soniox keeps finalizing the same short
+ * translation ("حسنًا", "حسن"). Keep the first two copies, then drop later
+ * translation copies until new original speech arrives.
+ */
+function dropRepeatedTranslationFinals(tokens: Token[]): Token[] {
+  const out: Token[] = [];
+  let ackKey: string | null = null;
+  let ackKept = 0;
+  let awaitingTranslation = false;
+  let origBuf = "";
+  let buf: Token[] = [];
+
+  const flush = (drop: boolean) => {
+    if (!drop) out.push(...buf);
+    buf = [];
+  };
+
+  const closeOriginal = () => {
+    if (!origBuf.trim()) return;
+    awaitingTranslation = true;
+    const key = repeatLoopKey(origBuf);
+    const ack = key?.startsWith("ack:") ? key : null;
+    if (!ack || ack !== ackKey) {
+      ackKey = ack;
+      ackKept = 0;
+    }
+    origBuf = "";
+  };
+
+  const decideBuffer = () => {
+    const text = buf.map((token) => token.text ?? "").join("");
+    const key = translationCopyKey(text);
+    if (!key || !key.startsWith("ack:")) {
+      flush(false);
+      if (text.trim()) {
+        awaitingTranslation = false;
+        ackKey = null;
+        ackKept = 0;
+      }
+      return;
+    }
+    let drop = false;
+    if (awaitingTranslation) {
+      awaitingTranslation = false;
+      if (key === ackKey) ackKept += 1;
+      else {
+        ackKey = key;
+        ackKept = 1;
+      }
+    } else if (key === ackKey) {
+      ackKept += 1;
+      drop = ackKept > 2;
+    } else {
+      ackKey = key;
+      ackKept = 1;
+    }
+    flush(drop);
+  };
+
+  for (const token of tokens) {
+    if (!token.text || token.text === "<end>") {
+      if (buf.length > 0) decideBuffer();
+      closeOriginal();
+      out.push(token);
+      continue;
+    }
+    if (token.translation_status !== "translation") {
+      if (buf.length > 0) decideBuffer();
+      if (/\p{L}/u.test(token.text)) origBuf += token.text;
+      out.push(token);
+      continue;
+    }
+    if (origBuf.trim()) closeOriginal();
+    const pending = buf.map((item) => item.text ?? "").join("");
+    if (buf.length > 0 && translationCopyKey(pending)) decideBuffer();
+    buf.push(token);
+    const text = buf.map((item) => item.text ?? "").join("");
+    if (translationCopyKey(text)) continue;
+    if (phraseWords(text).length > SHORT_LOOP_MAX_WORDS) {
+      flush(false);
+      awaitingTranslation = false;
+      ackKey = null;
+      ackKept = 0;
+    }
+  }
+  if (buf.length > 0) decideBuffer();
+  return out;
+}
+
+/**
+ * Drop a stuck acknowledgement loop before it fills the transcript.
+ * Two copies stay, so a real second "No." is kept. The third and later
+ * copies, including "لا" for "No.", are dropped with their translations
+ * until other speech arrives.
+ */
+export function dropRepeatedAckFinals(tokens: Token[]): Token[] {
+  const out: Token[] = [];
+  let lastAck: string | null = null;
+  let keptAck = 0;
+  let dropping = false;
+  for (const token of tokens) {
+    if (!token.text || token.text === "<end>") {
+      if (!dropping) out.push(token);
+      continue;
+    }
+    if (token.translation_status === "translation") {
+      if (!dropping) out.push(token);
+      continue;
+    }
+    if (!/\p{L}/u.test(token.text)) {
+      if (!dropping) out.push(token);
+      continue;
+    }
+    const key = ackLoopKey(token.text);
+    if (key && key === lastAck) {
+      keptAck += 1;
+      if (keptAck > 2) {
+        dropping = true;
+        continue;
+      }
+      dropping = false;
+      out.push(token);
+      continue;
+    }
+    dropping = false;
+    lastAck = key;
+    keptAck = key ? 1 : 0;
+    out.push(token);
+  }
+  return dropRepeatedTranslationFinals(dropRepeatedShortPhraseFinals(out));
 }
 
 /**
@@ -307,17 +606,30 @@ function collapseStutter(text: string): string {
       }
       i = j;
     }
-    if (collapsed) return `${lead}${kept.join(" ")}${tail}`;
+    if (collapsed) {
+      const phrases = collapseRepeatedShortPhrases(`${lead}${kept.join(" ")}${tail}`);
+      return phrases;
+    }
   }
 
   // Glued copies ("101010") only. Two copies ("1010") stay, so a real number is kept.
   if (core.length >= 6 && core.length <= 64) {
     const glued = /^(.{2,16}?)\1{2,}$/u.exec(core);
     const unit = glued?.[1] ?? "";
-    if (unit && /[\p{L}\p{N}]/u.test(unit)) return `${lead}${unit}${tail}`;
+    if (unit && /[\p{L}\p{N}]/u.test(unit)) {
+      return collapseRepeatedShortPhrases(`${lead}${unit}${tail}`);
+    }
   }
 
+  const phrases = collapseRepeatedShortPhrases(text);
+  if (phrases !== text) return phrases;
+
   return text;
+}
+
+/** Display safety net for either column, including a polished translation. */
+export function calmSonioxXRepeatedText(text: string): string {
+  return collapseStutter(text);
 }
 
 function rowOrigText(row: SonioxXRow): string {

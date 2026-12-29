@@ -18,6 +18,15 @@ import {
   type TranslationConfig,
 } from "@soniox/speech-to-text-web";
 import type { SonioxStartContext } from "./stable-dialect-context";
+import { dropRepeatedAckFinals } from "./rows-from-tokens";
+import {
+  liveFinishingStuck,
+  livePongMissing,
+  liveRecorderStopped,
+  liveSpeechStalled,
+  isSonioxPong,
+  SONIOX_PING_INTERVAL_MS,
+} from "./live-session-health";
 
 interface UseSonioxClientOptions {
   apiKey: string | (() => Promise<string>);
@@ -29,6 +38,8 @@ interface UseSonioxClientOptions {
   onFinished?: () => void;
   /** Fired when Soniox returns any speech token — used to reset the 5‑min inactivity timer. */
   onSpeechActivity?: () => void;
+  /** Current tab/mic level, 0–100. Used only to notice a live call that stopped writing. */
+  getInputLevel?: () => number;
 }
 
 type TranscriptionError = {
@@ -54,13 +65,16 @@ export default function useSonioxClient({
   onStarted,
   onFinished,
   onSpeechActivity,
+  getInputLevel,
 }: UseSonioxClientOptions) {
   const sonioxClient = useRef<SonioxClient | null>(null);
   const apiKeyRef = useRef(apiKey);
   const pendingStartKeyRef = useRef<string | null>(null);
   const onSpeechActivityRef = useRef(onSpeechActivity);
+  const getInputLevelRef = useRef(getInputLevel);
   apiKeyRef.current = apiKey;
   onSpeechActivityRef.current = onSpeechActivity;
+  getInputLevelRef.current = getInputLevel;
 
   if (sonioxClient.current == null) {
     sonioxClient.current = new SonioxClient({
@@ -73,7 +87,7 @@ export default function useSonioxClient({
       // One socket for the whole call. Keepalive holds it through silence so
       // Soniox does not drop the session and its memory of the dialogue.
       keepAlive: true,
-      keepAliveInterval: 10_000,
+      keepAliveInterval: 5_000,
     });
   }
 
@@ -95,6 +109,12 @@ export default function useSonioxClient({
   const lastReopenAtRef = useRef(0);
   const retryTimerRef = useRef<number | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
+  const lastAliveAtRef = useRef(0);
+  const lastFinalAtRef = useRef(0);
+  const pingSentAtRef = useRef<number | null>(null);
+  const pingIdRef = useRef(0);
+  const finishingSinceRef = useRef<number | null>(null);
+  const liveTextRef = useRef("");
 
   const cancelTokenFlush = useCallback(() => {
     if (flushRafRef.current == null) return;
@@ -156,6 +176,13 @@ export default function useSonioxClient({
     reconnectingRef.current = true;
     setReconnecting(true);
     acceptResultsRef.current = true;
+    pingSentAtRef.current = null;
+    finishingSinceRef.current = null;
+    lastAliveAtRef.current = Date.now();
+    lastFinalAtRef.current = Date.now();
+    liveTextRef.current = "";
+    nonFinalRef.current = [];
+    scheduleTokenFlush();
     // Drop the key from the first Start so the next socket gets a fresh one.
     pendingStartKeyRef.current = null;
     setError(null);
@@ -189,7 +216,7 @@ export default function useSonioxClient({
       reconnectingRef.current = false;
       setReconnecting(false);
     }
-  }, [clearReconnectTimer]);
+  }, [clearReconnectTimer, scheduleTokenFlush]);
 
   const startTranscription = useCallback(async (startOptions?: TrialSonioxXStartOptions) => {
     const client = sonioxClient.current;
@@ -201,6 +228,11 @@ export default function useSonioxClient({
     acceptResultsRef.current = true;
     reconnectAttemptRef.current = 0;
     clearReconnectTimer();
+    pingSentAtRef.current = null;
+    finishingSinceRef.current = null;
+    lastAliveAtRef.current = Date.now();
+    lastFinalAtRef.current = Date.now();
+    liveTextRef.current = "";
     wipeTokens();
     setError(null);
     pendingStartKeyRef.current = startOptions?.apiKey?.trim() || null;
@@ -250,6 +282,7 @@ export default function useSonioxClient({
 
       onStateChange: ({ newState }) => {
         setState(newState);
+        finishingSinceRef.current = newState === "FinishingProcessing" ? Date.now() : null;
       },
 
       // When we receive some tokens back, sort them based on their status --
@@ -258,10 +291,24 @@ export default function useSonioxClient({
         // Stop already wiped the UI; ignore trailing finals from client.stop().
         if (!acceptResultsRef.current) return;
 
+        // A pong has no tokens. It only proves the socket is still alive.
+        // https://docs.soniox.com/stt/rt/connection-keepalive
+        if (isSonioxPong(result)) {
+          lastAliveAtRef.current = Date.now();
+          pingSentAtRef.current = null;
+          return;
+        }
+
+        // A control message has no tokens. Clearing the live hypothesis here
+        // makes the current word disappear while the speaker is still talking.
+        if (!Array.isArray(result.tokens)) return;
+        lastAliveAtRef.current = Date.now();
+        pingSentAtRef.current = null;
+
         const newFinalTokens: Token[] = [];
         const newNonFinalTokens: Token[] = [];
 
-        for (const token of result.tokens ?? []) {
+        for (const token of result.tokens) {
           if (token.is_final) {
             newFinalTokens.push(token);
           } else {
@@ -269,14 +316,20 @@ export default function useSonioxClient({
           }
         }
 
-        if ((result.tokens ?? []).length > 0) {
+        if (result.tokens.length > 0) {
           onSpeechActivityRef.current?.();
         }
 
         if (newFinalTokens.length > 0) {
-          finalAccRef.current = finalAccRef.current.concat(newFinalTokens);
+          const before = finalAccRef.current.length;
+          finalAccRef.current = dropRepeatedAckFinals(finalAccRef.current.concat(newFinalTokens));
+          if (finalAccRef.current.length > before) lastFinalAtRef.current = Date.now();
         }
         nonFinalRef.current = newNonFinalTokens;
+        liveTextRef.current = newNonFinalTokens
+          .filter((token) => token.text && token.text !== "<end>" && token.translation_status !== "translation")
+          .map((token) => token.text)
+          .join("");
         scheduleTokenFlush();
       },
     };
@@ -322,11 +375,58 @@ export default function useSonioxClient({
     const watch = window.setInterval(() => {
       const client = sonioxClient.current;
       const ws = client?._websocket;
-      if (!client || !ws || !isActiveState(client.state) || userStopRef.current) return;
-      if (ws.readyState !== WebSocket.CLOSING && ws.readyState !== WebSocket.CLOSED) return;
-      // The call is still going. Reopen the socket instead of ending the session.
-      reopenDroppedSocket();
-    }, 2000);
+      if (!client || userStopRef.current || reconnectingRef.current) return;
+      if (!sessionArgsRef.current) return;
+
+      const stream = sessionArgsRef.current.stream;
+      if (stream && !stream.getAudioTracks().some((track) => track.readyState === "live")) return;
+
+      const socketDead =
+        ws == null || ws.readyState === WebSocket.CLOSING || ws.readyState === WebSocket.CLOSED;
+      if (isActiveState(client.state) && socketDead) {
+        reopenDroppedSocket();
+        return;
+      }
+
+      if (liveFinishingStuck(client.state, finishingSinceRef.current, Date.now(), userStopRef.current)) {
+        reopenDroppedSocket();
+        return;
+      }
+
+      if (liveRecorderStopped(client.state, client._mediaRecorder?.state)) {
+        reopenDroppedSocket();
+        return;
+      }
+
+      if (client.state !== "Running" || !ws || ws.readyState !== WebSocket.OPEN) return;
+
+      const now = Date.now();
+      if (livePongMissing({ now, pingSentAt: pingSentAtRef.current, lastAliveAt: lastAliveAtRef.current })) {
+        reopenDroppedSocket();
+        return;
+      }
+
+      if (pingSentAtRef.current == null && now - lastAliveAtRef.current >= SONIOX_PING_INTERVAL_MS) {
+        pingIdRef.current += 1;
+        try {
+          ws.send(JSON.stringify({ type: "ping", id: pingIdRef.current }));
+          pingSentAtRef.current = now;
+        } catch {
+          reopenDroppedSocket();
+          return;
+        }
+      }
+
+      const meterLevel = getInputLevelRef.current?.() ?? 0;
+      if (liveSpeechStalled({
+        meterLevel,
+        now,
+        lastFinalAt: lastFinalAtRef.current,
+        liveText: liveTextRef.current,
+      })) {
+        reopenDroppedSocket();
+      }
+    }, 1000);
     return () => {
       window.clearInterval(watch);
       clearReconnectTimer();
