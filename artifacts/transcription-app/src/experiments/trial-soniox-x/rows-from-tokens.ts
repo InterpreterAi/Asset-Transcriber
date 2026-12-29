@@ -609,9 +609,9 @@ function collapseStutter(text: string): string {
     let collapsed = false;
     let i = 0;
     while (i < parts.length) {
-      const key = unitKey(parts[i] ?? "");
+      const key = collapseWordKey(parts[i] ?? "");
       let j = i + 1;
-      while (j < parts.length && key && unitKey(parts[j] ?? "") === key) j += 1;
+      while (j < parts.length && key && collapseWordKey(parts[j] ?? "") === key) j += 1;
       if (shouldCollapseRun(key, j - i)) {
         kept.push(parts[i]!);
         collapsed = true;

@@ -438,6 +438,21 @@ describe("rowsFromSonioxTokens", () => {
     expect(rows[0]?.transFinal.trim()).toBe("حسنًا.");
   });
 
+  it("collapses a حسنًا and حسن wall that follows a real لا in the translation column", () => {
+    const rows = rowsFromSonioxTokens([
+      tok({ text: "No. Okay. Ok", speaker: "1", language: "en", translation_status: "original" }),
+      tok({
+        text: "لا. حسنًا. حسن حسنًا حسن حسنًا حسنًا حسن حسنًا حسنًا حسنًا حسنًا حسن حسنًا حسنًا حسن حسن حسنًا حسن حسنًا حسنًا حسن حسنًا",
+        speaker: "1",
+        language: "ar",
+        translation_status: "translation",
+      }),
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.origFinal).toBe("No. Okay. Ok");
+    expect(rows[0]?.transFinal.trim()).toBe("لا. حسنًا.");
+  });
+
   it("keeps two real All right lines", () => {
     const rows = rowsFromSonioxTokens([
       tok({ text: "All right.", speaker: "1", language: "en", translation_status: "original" }),
