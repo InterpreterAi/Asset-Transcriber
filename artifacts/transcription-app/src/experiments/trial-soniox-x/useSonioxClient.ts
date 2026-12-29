@@ -23,7 +23,6 @@ import {
   liveFinishingStuck,
   livePongMissing,
   liveRecorderStopped,
-  liveSpeechStalled,
   isSonioxPong,
   SONIOX_PING_INTERVAL_MS,
 } from "./live-session-health";
@@ -38,8 +37,6 @@ interface UseSonioxClientOptions {
   onFinished?: () => void;
   /** Fired when Soniox returns any speech token — used to reset the 5‑min inactivity timer. */
   onSpeechActivity?: () => void;
-  /** Current tab/mic level, 0–100. Used only to notice a live call that stopped writing. */
-  getInputLevel?: () => number;
 }
 
 type TranscriptionError = {
@@ -65,16 +62,13 @@ export default function useSonioxClient({
   onStarted,
   onFinished,
   onSpeechActivity,
-  getInputLevel,
 }: UseSonioxClientOptions) {
   const sonioxClient = useRef<SonioxClient | null>(null);
   const apiKeyRef = useRef(apiKey);
   const pendingStartKeyRef = useRef<string | null>(null);
   const onSpeechActivityRef = useRef(onSpeechActivity);
-  const getInputLevelRef = useRef(getInputLevel);
   apiKeyRef.current = apiKey;
   onSpeechActivityRef.current = onSpeechActivity;
-  getInputLevelRef.current = getInputLevel;
 
   if (sonioxClient.current == null) {
     sonioxClient.current = new SonioxClient({
@@ -95,6 +89,7 @@ export default function useSonioxClient({
   const [finalTokens, setFinalTokens] = useState<Token[]>([]);
   const [nonFinalTokens, setNonFinalTokens] = useState<Token[]>([]);
   const [error, setError] = useState<TranscriptionError | null>(null);
+  const rawFinalRef = useRef<Token[]>([]);
   const finalAccRef = useRef<Token[]>([]);
   const nonFinalRef = useRef<Token[]>([]);
   const flushRafRef = useRef<number | null>(null);
@@ -110,11 +105,9 @@ export default function useSonioxClient({
   const retryTimerRef = useRef<number | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
   const lastAliveAtRef = useRef(0);
-  const lastFinalAtRef = useRef(0);
   const pingSentAtRef = useRef<number | null>(null);
   const pingIdRef = useRef(0);
   const finishingSinceRef = useRef<number | null>(null);
-  const liveTextRef = useRef("");
 
   const cancelTokenFlush = useCallback(() => {
     if (flushRafRef.current == null) return;
@@ -137,6 +130,7 @@ export default function useSonioxClient({
 
   const wipeTokens = useCallback(() => {
     cancelTokenFlush();
+    rawFinalRef.current = [];
     finalAccRef.current = [];
     nonFinalRef.current = [];
     setFinalTokens([]);
@@ -179,8 +173,6 @@ export default function useSonioxClient({
     pingSentAtRef.current = null;
     finishingSinceRef.current = null;
     lastAliveAtRef.current = Date.now();
-    lastFinalAtRef.current = Date.now();
-    liveTextRef.current = "";
     nonFinalRef.current = [];
     scheduleTokenFlush();
     // Drop the key from the first Start so the next socket gets a fresh one.
@@ -231,8 +223,6 @@ export default function useSonioxClient({
     pingSentAtRef.current = null;
     finishingSinceRef.current = null;
     lastAliveAtRef.current = Date.now();
-    lastFinalAtRef.current = Date.now();
-    liveTextRef.current = "";
     wipeTokens();
     setError(null);
     pendingStartKeyRef.current = startOptions?.apiKey?.trim() || null;
@@ -321,15 +311,12 @@ export default function useSonioxClient({
         }
 
         if (newFinalTokens.length > 0) {
-          const before = finalAccRef.current.length;
-          finalAccRef.current = dropRepeatedAckFinals(finalAccRef.current.concat(newFinalTokens));
-          if (finalAccRef.current.length > before) lastFinalAtRef.current = Date.now();
+          // Filter the full raw stream. Dropping on the already-filtered list
+          // lets a later translation of a dropped "Okay." / "Hmm." leak through.
+          rawFinalRef.current = rawFinalRef.current.concat(newFinalTokens);
+          finalAccRef.current = dropRepeatedAckFinals(rawFinalRef.current);
         }
         nonFinalRef.current = newNonFinalTokens;
-        liveTextRef.current = newNonFinalTokens
-          .filter((token) => token.text && token.text !== "<end>" && token.translation_status !== "translation")
-          .map((token) => token.text)
-          .join("");
         scheduleTokenFlush();
       },
     };
@@ -413,18 +400,7 @@ export default function useSonioxClient({
           pingSentAtRef.current = now;
         } catch {
           reopenDroppedSocket();
-          return;
         }
-      }
-
-      const meterLevel = getInputLevelRef.current?.() ?? 0;
-      if (liveSpeechStalled({
-        meterLevel,
-        now,
-        lastFinalAt: lastFinalAtRef.current,
-        liveText: liveTextRef.current,
-      })) {
-        reopenDroppedSocket();
       }
     }, 1000);
     return () => {

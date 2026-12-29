@@ -83,15 +83,23 @@ function effectiveSpokenSpeakers(tokens: Token[]): (string | undefined)[] {
   const assigned: (string | undefined)[] = orig.map((i) => speakerId(tokens[i]!));
 
   const labeledAt = (k: number): string | undefined => {
+    const lang = spokenLang(tokens[orig[k]!]!);
     for (let j = k; j < orig.length; j++) {
-      const sp = speakerId(tokens[orig[j]!]!);
+      const token = tokens[orig[j]!]!;
+      const nextLang = spokenLang(token);
+      if (lang && nextLang && lang !== nextLang) break;
+      const sp = speakerId(token);
       if (sp) return sp;
     }
     return undefined;
   };
   const labeledBefore = (k: number): string | undefined => {
+    const lang = spokenLang(tokens[orig[k]!]!);
     for (let j = k; j >= 0; j--) {
-      const sp = speakerId(tokens[orig[j]!]!);
+      const token = tokens[orig[j]!]!;
+      const prevLang = spokenLang(token);
+      if (lang && prevLang && lang !== prevLang) break;
+      const sp = speakerId(token);
       if (sp) return sp;
     }
     return undefined;
@@ -301,6 +309,13 @@ const ACK_LOOP_KEY: Record<string, string> = {
   تمام: "ok",
   اوكي: "ok",
   حسنا: "ok",
+  hmm: "hmm",
+  mhm: "hmm",
+  mm: "hmm",
+  uh: "hmm",
+  um: "hmm",
+  ah: "hmm",
+  oh: "hmm",
 };
 
 function ackLoopKey(text: string): string | null {
@@ -557,13 +572,16 @@ export function dropRepeatedAckFinals(tokens: Token[]): Token[] {
       continue;
     }
     const key = ackLoopKey(token.text);
-    if (key && key === lastAck) {
+    const filler = key === "ok" || key === "hmm";
+    const lastFiller = lastAck === "ok" || lastAck === "hmm";
+    if (key && lastAck && (key === lastAck || (filler && lastFiller))) {
       keptAck += 1;
       if (keptAck > 2) {
         dropping = true;
         continue;
       }
       dropping = false;
+      lastAck = key;
       out.push(token);
       continue;
     }
@@ -709,10 +727,13 @@ function mergeLiveRow(base: SonioxXRow, live: SonioxXRow): SonioxXRow {
  * dense tab-audio partials do not rebuild the committed transcript.
  */
 export function attachNonFinalRows(finalized: SonioxXRow[], nonFinalTokens: Token[]): SonioxXRow[] {
-  if (nonFinalTokens.length === 0) return calmRepeatedShortRows(finalized);
+  // Committed rows are already calmed. Do not collapse the live hypothesis away:
+  // the speaker is still talking, and hiding that partial makes the word flash off.
+  const committed = calmRepeatedShortRows(finalized);
+  if (nonFinalTokens.length === 0) return committed;
   let live = rowsFromSonioxTokens(nonFinalTokens).filter(rowHasVisibleText);
-  if (live.length === 0) return calmRepeatedShortRows(finalized);
-  const out = finalized.slice();
+  if (live.length === 0) return committed;
+  const out = committed.slice();
   // A live translation with no original belongs to an already-final original.
   const lead = live[0]!;
   if (!rowHasOriginal(lead) && out.length > 0) {
@@ -720,14 +741,36 @@ export function attachNonFinalRows(finalized: SonioxXRow[], nonFinalTokens: Toke
     out[idx] = mergeLiveRow(out[idx]!, lead);
     live = live.slice(1);
   }
-  if (live.length === 0) return calmRepeatedShortRows(out);
-  if (out.length === 0) return calmRepeatedShortRows(live);
+  if (live.length === 0) return withStableLiveRowIds(committed, out);
+  if (out.length === 0) return withStableLiveRowIds(committed, live);
   const last = out[out.length - 1]!;
   const firstLive = live[0]!;
   if (shouldOpenNewRow(last, firstLive, firstLive.lastOrigMs)) {
-    return calmRepeatedShortRows([...out, ...live]);
+    return withStableLiveRowIds(committed, [...out, ...live]);
   }
-  return calmRepeatedShortRows([...out.slice(0, -1), mergeLiveRow(last, firstLive), ...live.slice(1)]);
+  return withStableLiveRowIds(committed, [...out.slice(0, -1), mergeLiveRow(last, firstLive), ...live.slice(1)]);
+}
+
+/**
+ * Live rows are rebuilt from the current partial tokens, so their ids restart
+ * at sx-1. React keys the transcript by row id. A live word then reuses the
+ * first committed row, flashes onto that line, and disappears.
+ * Live ids stay live-1, live-2 while the speaker is still talking.
+ */
+function withStableLiveRowIds(finalized: SonioxXRow[], rows: SonioxXRow[]): SonioxXRow[] {
+  const committedIds = new Set(finalized.map((row) => row.id));
+  const seen = new Set<string>();
+  let liveSeq = 0;
+  return rows.map((row) => {
+    if (committedIds.has(row.id) && !seen.has(row.id)) {
+      seen.add(row.id);
+      return row;
+    }
+    liveSeq += 1;
+    const id = `live-${liveSeq}`;
+    seen.add(id);
+    return { ...row, id };
+  });
 }
 
 export function rowsFromSonioxTokens(tokens: Token[]): SonioxXRow[] {
@@ -834,12 +877,16 @@ export function snapshotLinesFromSonioxXRows(rows: SonioxXRow[]): {
 }
 
 /**
- * Stripe key: speaker id only.
- * Same speaker keeps one stripe color even when they code-switch (AR↔EN).
- * Different speakers still rotate.
+ * Stripe key: Soniox speaker id plus the spoken language on that token.
+ * Phone audio often keeps one speaker id across both talkers, so language
+ * has to participate. Two speaker ids in the same language stay separate.
+ * https://docs.soniox.com/stt/concepts/speaker-diarization
+ * https://docs.soniox.com/stt/concepts/language-identification
  */
-export function stripeSlotKey(speaker: string | undefined, _origLang?: string | undefined): string {
-  return (speaker ?? "").trim() || "unknown";
+export function stripeSlotKey(speaker: string | undefined, origLang?: string | undefined): string {
+  const sp = (speaker ?? "").trim() || "unknown";
+  const lang = langBase(origLang) || "und";
+  return `${sp}:${lang}`;
 }
 
 /**
