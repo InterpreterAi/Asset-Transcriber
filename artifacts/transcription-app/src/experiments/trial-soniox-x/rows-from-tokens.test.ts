@@ -864,23 +864,15 @@ describe("stripeClassesForRows", () => {
     expect(stripes[0]).not.toBe(stripes[1]);
   });
 
-  it("does not swallow an unlabeled No into the speaker on both sides", () => {
+  it("keeps an unlabeled same-language reply on the current speaker color", () => {
     const rows = rowsFromSonioxTokens([
       tok({ text: "Have you had any pain?", speaker: "1", language: "en", translation_status: "original" }),
       tok({ text: "No.", language: "en", translation_status: "original" }),
       tok({ text: "Okay, and do you feel safe?", speaker: "1", language: "en", translation_status: "original" }),
     ]);
-    expect(rows.map((r) => r.origFinal)).toEqual([
-      "Have you had any pain?",
-      "No.",
-      "Okay, and do you feel safe?",
-    ]);
-    expect(rows[0]?.speaker).toBe("1");
-    expect(rows[1]?.speaker).toBeUndefined();
-    expect(rows[2]?.speaker).toBe("1");
+    expect(rows.every((row) => row.speaker === "1")).toBe(true);
     const stripes = stripeClassesForRows(rows);
-    expect(stripes[0]).toBe(stripes[2]);
-    expect(stripes[1]).not.toBe(stripes[0]);
+    expect(new Set(stripes).size).toBe(1);
   });
 
   it("uses distinct slots for different speakers", () => {
@@ -1010,6 +1002,32 @@ describe("live tag flicker", () => {
     ]);
     expect(live).toHaveLength(2);
     expect(live[1]?.origPartial).toBe("عشرة آلاف");
+  });
+
+  it("keeps English and Arabic parties on fixed colors for the whole call", () => {
+    const rows = rowsFromSonioxTokens([
+      tok({ text: "Like what? Sorry.", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: "إيه؟", speaker: "2", language: "ar", translation_status: "original" }),
+      tok({ text: "I did not catch you.", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: "نعم.", speaker: "2", language: "ar", translation_status: "original" }),
+    ]);
+    const stripes = stripeClassesForRows(rows);
+    expect(stripes[0]).toBe(stripes[2]);
+    expect(stripes[1]).toBe(stripes[3]);
+    expect(stripes[0]).not.toBe(stripes[1]);
+  });
+
+  it("does not paint an unlabeled Arabic turn with the English speaker color", () => {
+    const finalized = rowsFromSonioxTokens([
+      tok({ text: "Like what? Sorry.", speaker: "1", language: "en", translation_status: "original" }),
+    ]);
+    const live = attachNonFinalRows(finalized, [
+      tok({ text: "هل تسمعني؟", language: "ar", translation_status: "original", is_final: false }),
+    ]);
+    expect(live).toHaveLength(2);
+    expect(live[1]?.speaker).not.toBe("1");
+    const stripes = stripeClassesForRows(live);
+    expect(stripes[0]).not.toBe(stripes[1]);
   });
 
   it("keeps a live unlabeled continuation on the current speaker color", () => {

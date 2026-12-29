@@ -101,17 +101,35 @@ function effectiveSpokenSpeakers(tokens: Token[]): (string | undefined)[] {
     return undefined;
   };
 
+  const langAt = (k: number): string | undefined => spokenLang(tokens[orig[k]!]!);
+  const labeledLangBefore = (k: number): string | undefined => {
+    for (let j = k; j >= 0; j--) {
+      if (speakerId(tokens[orig[j]!]!)) return langAt(j);
+    }
+    return undefined;
+  };
+  const labeledLangAfter = (k: number): string | undefined => {
+    for (let j = k; j < orig.length; j++) {
+      if (speakerId(tokens[orig[j]!]!)) return langAt(j);
+    }
+    return undefined;
+  };
+
   for (let k = 0; k < orig.length; k++) {
     if (assigned[k]) continue;
     const prev = k > 0 ? labeledBefore(k - 1) : undefined;
     const next = k + 1 < orig.length ? labeledAt(k + 1) : undefined;
-    if (prev && next && prev !== next) assigned[k] = next;
-    else if (prev && next && isShortAckText(tokens[orig[k]!]!.text ?? "")) {
-      // A bare "No." between two turns of the same labeled speaker is often
-      // the other person. Do not paint it as the speaker on both sides.
-      continue;
-    } else if (prev && next) assigned[k] = prev;
-    else assigned[k] = next ?? prev;
+    const lang = langAt(k);
+    const prevLang = k > 0 ? labeledLangBefore(k - 1) : undefined;
+    const nextLang = k + 1 < orig.length ? labeledLangAfter(k + 1) : undefined;
+    const sameAsPrev = !lang || !prevLang || lang === prevLang;
+    const sameAsNext = !lang || !nextLang || lang === nextLang;
+    // Unlabeled words join the next speaker only in that speaker's language.
+    // An Arabic turn must not take the English speaker's color.
+    if (prev && next && prev !== next && sameAsNext) assigned[k] = next;
+    else if (prev && next && sameAsPrev) assigned[k] = prev;
+    else if (next && sameAsNext) assigned[k] = next;
+    else if (prev && sameAsPrev) assigned[k] = prev;
   }
 
   for (let pass = 0; pass < 3; pass++) {
@@ -348,13 +366,6 @@ const ACK_KEYS = new Set([
 function isAck(key: string): boolean {
   if (ACK_KEYS.has(key)) return true;
   return /^(h+m+|u+h+|u+m+|m+|a+h+|o+h+)$/.test(key);
-}
-
-/** Yes, no, okay, and the same short replies in Arabic. */
-function isShortAckText(text: string): boolean {
-  const words = text.trim().split(/\s+/u).filter(Boolean);
-  if (words.length === 0 || words.length > 2) return false;
-  return words.every((word) => isAck(unitKey(word)));
 }
 
 /** 4+ identical acks or numbers, or 6+ of any word, is a stuck loop — keep one. */
@@ -785,10 +796,6 @@ function calmRepeatedShortRows(rows: SonioxXRow[]): SonioxXRow[] {
 
 function shouldOpenNewRow(current: SonioxXRow, next: SonioxXRow, nextOrigMs?: number, live = false): boolean {
   const speakerChanged = Boolean(current.speaker && next.speaker && current.speaker !== next.speaker);
-  const unlabeledReply = Boolean(
-    current.speaker && !next.speaker && isShortAckText(`${next.origFinal}${next.origPartial}`),
-  );
-  const speakerReturned = Boolean(!current.speaker && next.speaker);
   const longPause = Boolean(
     typeof nextOrigMs === "number" &&
       typeof current.lastOrigMs === "number" &&
@@ -796,7 +803,7 @@ function shouldOpenNewRow(current: SonioxXRow, next: SonioxXRow, nextOrigMs?: nu
   );
   const langSplit = languageChanged(current.origLang, next.origLang) &&
     (!live || realLiveLanguageTurn(current, `${next.origFinal}${next.origPartial}`));
-  return speakerChanged || unlabeledReply || speakerReturned || longPause || langSplit;
+  return speakerChanged || longPause || langSplit;
 }
 
 function spokenLiveTokens(tokens: Token[]): Token[] {
@@ -835,7 +842,9 @@ export function stabilizeLiveTokens(previous: Token[], next: Token[]): Token[] {
 
 function withInheritedLiveSpeaker(last: SonioxXRow | undefined, live: SonioxXRow): SonioxXRow {
   if (!last?.speaker || live.speaker) return live;
-  if (isShortAckText(`${live.origFinal}${live.origPartial}`)) return live;
+  // A new language turn is the other party until Soniox labels them.
+  // Do not paint Arabic with the English speaker's color.
+  if (languageChanged(last.origLang, live.origLang)) return live;
   return { ...live, speaker: last.speaker };
 }
 
@@ -870,17 +879,40 @@ export function attachNonFinalRows(finalized: SonioxXRow[], nonFinalTokens: Toke
     out[idx] = mergeLiveRow(out[idx]!, lead);
     live = live.slice(1);
   }
-  if (live.length === 0) return withStableLiveRowIds(committed, out).map(calmStutterInRow);
-  if (out.length === 0) return withStableLiveRowIds(committed, live).map(calmStutterInRow);
+  if (live.length === 0) return bindSpeakersByLanguage(withStableLiveRowIds(committed, out)).map(calmStutterInRow);
+  if (out.length === 0) return bindSpeakersByLanguage(withStableLiveRowIds(committed, live)).map(calmStutterInRow);
   const last = out[out.length - 1]!;
   const firstLive = withInheritedLiveSpeaker(last, live[0]!);
   live = [firstLive, ...live.slice(1)];
   if (shouldOpenNewRow(last, firstLive, firstLive.lastOrigMs, true)) {
-    return withStableLiveRowIds(committed, [...out, ...live]).map(calmStutterInRow);
+    return bindSpeakersByLanguage(withStableLiveRowIds(committed, [...out, ...live])).map(calmStutterInRow);
   }
-  return withStableLiveRowIds(committed, [...out.slice(0, -1), mergeLiveRow(last, firstLive), ...live.slice(1)]).map(
-    calmStutterInRow,
-  );
+  return bindSpeakersByLanguage(
+    withStableLiveRowIds(committed, [...out.slice(0, -1), mergeLiveRow(last, firstLive), ...live.slice(1)]),
+  ).map(calmStutterInRow);
+}
+
+/**
+ * One color per party. If Arabic was unlabeled and speaker 2 later appears on
+ * Arabic, those Arabic lines take speaker 2 so the color stays fixed.
+ * Two speakers in the same language stay separate.
+ */
+function bindSpeakersByLanguage(rows: SonioxXRow[]): SonioxXRow[] {
+  const speakersByLang = new Map<string, Set<string>>();
+  for (const row of rows) {
+    const lang = langBase(row.origLang);
+    if (!row.speaker || !lang) continue;
+    const set = speakersByLang.get(lang) ?? new Set<string>();
+    set.add(row.speaker);
+    speakersByLang.set(lang, set);
+  }
+  return rows.map((row) => {
+    if (row.speaker) return row;
+    const lang = langBase(row.origLang);
+    const speakers = lang ? speakersByLang.get(lang) : undefined;
+    if (!speakers || speakers.size !== 1) return row;
+    return { ...row, speaker: [...speakers][0] };
+  });
 }
 
 /**
@@ -927,7 +959,6 @@ export function rowsFromSonioxTokens(tokens: Token[], opts?: { liveHypothesis?: 
     if (!isTranslationToken(token)) {
       const speaker = speakers[i];
       const speakerChanged = Boolean(current && speaker && current.speaker && speaker !== current.speaker);
-      const speakerReturned = Boolean(current && !current.speaker && speaker);
       const ms = tokenAudioMs(token);
       const longPause = Boolean(
         current &&
@@ -939,9 +970,6 @@ export function rowsFromSonioxTokens(tokens: Token[], opts?: { liveHypothesis?: 
       const lang = spokenLang(token);
       const midWord = Boolean(
         current && continuesWord(`${current.origFinal}${current.origPartial}`, token.text),
-      );
-      const unlabeledReply = Boolean(
-        current && current.speaker && !speaker && !midWord && isShortAckText(token.text),
       );
       // Subword pieces ("H"+"ello", "البن"+"ك") must stay one word even if LID
       // flips language on the last letter. Soniox tokens are subwords:
@@ -959,8 +987,6 @@ export function rowsFromSonioxTokens(tokens: Token[], opts?: { liveHypothesis?: 
       if (
         !current ||
         (!midWord && speakerChanged) ||
-        unlabeledReply ||
-        speakerReturned ||
         longPause ||
         langChanged ||
         translationOnly
@@ -991,12 +1017,14 @@ export function rowsFromSonioxTokens(tokens: Token[], opts?: { liveHypothesis?: 
   }
 
   return calmRepeatedShortRows(
-    rows.filter(
-      (row) =>
-        row.origFinal ||
-        row.origPartial ||
-        row.transFinal ||
-        row.transPartial,
+    bindSpeakersByLanguage(
+      rows.filter(
+        (row) =>
+          row.origFinal ||
+          row.origPartial ||
+          row.transFinal ||
+          row.transPartial,
+      ),
     ),
   );
 }
