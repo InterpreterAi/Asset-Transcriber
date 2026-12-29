@@ -240,7 +240,9 @@ const SonioxXTranscriptRow = memo(function SonioxXTranscriptRow({
   readingReady: boolean;
   readingFailed: boolean;
 }) {
-  const orig = calmSonioxXRepeatedText(`${row.origFinal}${row.origPartial}`);
+  const origJoined = `${row.origFinal}${row.origPartial}`;
+  const orig = calmSonioxXRepeatedText(origJoined);
+  const origCollapsed = orig !== origJoined;
   const transRaw = calmSonioxXRepeatedText(`${row.transFinal}${row.transPartial}`);
   // Option A: pin against the FULL local glossary (not just the 9.9k Soniox
   // session slice). Apply on live partials too so glossary wording shows as
@@ -288,12 +290,14 @@ const SonioxXTranscriptRow = memo(function SonioxXTranscriptRow({
                 dir={origDir}
                 style={{ textAlign: origDir === "rtl" ? "right" : "left", unicodeBidi: "isolate" }}
               >
-                <BidiText text={row.origFinal} baseDir={origDir} className="workspace-selectable-text" />
-                <BidiText
-                  text={row.origPartial}
-                  baseDir={origDir}
-                  className="text-muted-foreground/70 italic workspace-selectable-text"
-                />
+                <BidiText text={origCollapsed ? orig : row.origFinal} baseDir={origDir} className="workspace-selectable-text" />
+                {origCollapsed ? null : (
+                  <BidiText
+                    text={row.origPartial}
+                    baseDir={origDir}
+                    className="text-muted-foreground/70 italic workspace-selectable-text"
+                  />
+                )}
               </p>
             ) : null}
             {showReading ? (

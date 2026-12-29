@@ -617,6 +617,30 @@ describe("rowsFromSonioxTokens", () => {
     expect(rows[0]?.transFinal).toBe("حسنًا. لهذه بعض أدوية الصباح. حسنًا");
   });
 
+  it("drops a repeated Okay translation even when it arrives after the spoken copy", () => {
+    const stream: Token[] = [
+      tok({ text: "Keep breathing.", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: "استمر في التنفس.", speaker: "1", language: "ar", translation_status: "translation" }),
+      tok({ text: "<end>", speaker: "1" }),
+    ];
+    for (let i = 0; i < 6; i++) {
+      stream.push(tok({ text: " Okay.", speaker: "1", language: "en", translation_status: "original" }));
+      stream.push(tok({ text: i % 2 ? " حسن" : " حسنًا.", speaker: "1", language: "ar", translation_status: "translation" }));
+      stream.push(tok({ text: "<end>", speaker: "1" }));
+    }
+    stream.push(tok({ text: " Temperature is 97.6.", speaker: "1", language: "en", translation_status: "original" }));
+    stream.push(tok({ text: " الحرارة 97.6.", speaker: "1", language: "ar", translation_status: "translation" }));
+    let kept: Token[] = [];
+    for (const token of stream) kept = dropRepeatedAckFinals(kept.concat([token]));
+    const rows = rowsFromSonioxTokens(kept);
+    const spoken = rows.map((row) => row.origFinal).join(" ");
+    const translated = rows.map((row) => row.transFinal).join(" ");
+    expect(spoken).toContain("Keep breathing.");
+    expect(spoken).toContain("Temperature is 97.6.");
+    expect(spoken.match(/Okay/g)?.length ?? 0).toBeLessThanOrEqual(2);
+    expect(translated.match(/حسنًا|حسن/g)?.length ?? 0).toBeLessThanOrEqual(2);
+  });
+
   it("keeps two real حسنًا translations and one spoken حسن", () => {
     const rows = rowsFromSonioxTokens([
       tok({ text: "Okay.", speaker: "1", language: "en", translation_status: "original" }),

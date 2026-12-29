@@ -536,13 +536,27 @@ function translationCopyKey(text: string): string | null {
  */
 function dropRepeatedTranslationFinals(tokens: Token[]): Token[] {
   const out: Token[] = [];
-  let lastKey: string | null = null;
-  let kept = 0;
+  let ackKey: string | null = null;
+  let ackKept = 0;
+  let awaitingTranslation = false;
+  let origBuf = "";
   let buf: Token[] = [];
 
   const flush = (drop: boolean) => {
     if (!drop) out.push(...buf);
     buf = [];
+  };
+
+  const closeOriginal = () => {
+    if (!origBuf.trim()) return;
+    awaitingTranslation = true;
+    const key = repeatLoopKey(origBuf);
+    const ack = key?.startsWith("ack:") ? key : null;
+    if (!ack || ack !== ackKey) {
+      ackKey = ack;
+      ackKept = 0;
+    }
+    origBuf = "";
   };
 
   const decideBuffer = () => {
@@ -551,18 +565,26 @@ function dropRepeatedTranslationFinals(tokens: Token[]): Token[] {
     if (!key || !key.startsWith("ack:")) {
       flush(false);
       if (text.trim()) {
-        lastKey = null;
-        kept = 0;
+        awaitingTranslation = false;
+        ackKey = null;
+        ackKept = 0;
       }
       return;
     }
     let drop = false;
-    if (key && key === lastKey) {
-      kept += 1;
-      drop = kept > 2;
+    if (awaitingTranslation) {
+      awaitingTranslation = false;
+      if (key === ackKey) ackKept += 1;
+      else {
+        ackKey = key;
+        ackKept = 1;
+      }
+    } else if (key === ackKey) {
+      ackKept += 1;
+      drop = ackKept > 2;
     } else {
-      lastKey = key;
-      kept = key ? 1 : 0;
+      ackKey = key;
+      ackKept = 1;
     }
     flush(drop);
   };
@@ -570,18 +592,17 @@ function dropRepeatedTranslationFinals(tokens: Token[]): Token[] {
   for (const token of tokens) {
     if (!token.text || token.text === "<end>") {
       if (buf.length > 0) decideBuffer();
+      closeOriginal();
       out.push(token);
       continue;
     }
     if (token.translation_status !== "translation") {
       if (buf.length > 0) decideBuffer();
-      if (/\p{L}/u.test(token.text)) {
-        lastKey = null;
-        kept = 0;
-      }
+      if (/\p{L}/u.test(token.text)) origBuf += token.text;
       out.push(token);
       continue;
     }
+    if (origBuf.trim()) closeOriginal();
     const pending = buf.map((item) => item.text ?? "").join("");
     if (buf.length > 0 && translationCopyKey(pending)) decideBuffer();
     buf.push(token);
@@ -589,8 +610,9 @@ function dropRepeatedTranslationFinals(tokens: Token[]): Token[] {
     if (translationCopyKey(text)) continue;
     if (phraseWords(text).length > SHORT_LOOP_MAX_WORDS) {
       flush(false);
-      lastKey = null;
-      kept = 0;
+      awaitingTranslation = false;
+      ackKey = null;
+      ackKept = 0;
     }
   }
   if (buf.length > 0) decideBuffer();
