@@ -8,6 +8,8 @@ export type SonioxXRow = {
   id: string;
   speaker?: string;
   origLang?: string;
+  /** Every spoken language in this bubble. A mixed turn keeps more than one. */
+  spokenLangs?: string[];
   transLang?: string;
   origFinal: string;
   origPartial: string;
@@ -212,28 +214,54 @@ function continuesWord(previous: string, next: string): boolean {
  * onto the previous sentence.
  * https://soniox.com/docs/stt/rt/real-time-translation
  */
+function rowSpokenLangs(row: SonioxXRow): string[] {
+  const langs = [...(row.spokenLangs ?? [])];
+  const first = langBase(row.origLang);
+  if (first && !langs.includes(first)) langs.unshift(first);
+  return langs;
+}
+
+function rowHasSpokenLang(row: SonioxXRow, lang: string | undefined): boolean {
+  return Boolean(lang) && rowSpokenLangs(row).includes(lang!);
+}
+
+function rememberSpokenLang(row: SonioxXRow, token: Token): void {
+  const lang = spokenLang(token);
+  if (!lang) return;
+  if (!row.origLang) row.origLang = token.language;
+  const langs = row.spokenLangs ?? [];
+  if (!langs.includes(lang)) row.spokenLangs = [...langs, lang];
+}
+
 function translationTargetIndex(rows: readonly SonioxXRow[], token: Token): number {
   const source = sourceLang(token);
   const target = langBase(token.language);
-  const last = rows[rows.length - 1];
+  const lastIndex = rows.length - 1;
+  const last = rows[lastIndex];
+  // A mixed bubble keeps only its first language in origLang. The later
+  // language is still in that bubble, so its translation must stay there
+  // instead of jumping back to an older row that spoke the same language.
+  if (last && rowHasOriginal(last) && source && rowHasSpokenLang(last, source)) {
+    return lastIndex;
+  }
   if (last && rowHasOriginal(last) && !last.transFinal && !last.transPartial) {
     const orig = langBase(last.origLang);
     if (!orig || (source && orig === source) || (target && orig !== target)) {
-      return rows.length - 1;
+      return lastIndex;
     }
   }
   if (source) {
-    for (let i = rows.length - 1; i >= 0; i--) {
-      if (langBase(rows[i]!.origLang) === source && rowHasOriginal(rows[i]!)) return i;
+    for (let i = lastIndex; i >= 0; i--) {
+      if (rowHasSpokenLang(rows[i]!, source) && rowHasOriginal(rows[i]!)) return i;
     }
   }
   if (target) {
-    for (let i = rows.length - 1; i >= 0; i--) {
-      const orig = langBase(rows[i]!.origLang);
-      if (orig && orig !== target) return i;
+    for (let i = lastIndex; i >= 0; i--) {
+      const row = rows[i]!;
+      if (rowHasOriginal(row) && !rowHasSpokenLang(row, target)) return i;
     }
   }
-  return rows.length - 1;
+  return lastIndex;
 }
 
 /**
@@ -715,6 +743,7 @@ function mergeLiveRow(base: SonioxXRow, live: SonioxXRow): SonioxXRow {
     origPartial: `${base.origPartial}${live.origFinal}${live.origPartial}`,
     transPartial: `${base.transPartial}${live.transFinal}${live.transPartial}`,
     origLang: base.origLang || live.origLang,
+    spokenLangs: [...new Set([...(base.spokenLangs ?? []), ...(live.spokenLangs ?? [])])],
     transLang: base.transLang || live.transLang,
     speaker: base.speaker || live.speaker,
     lastOrigMs: live.lastOrigMs ?? base.lastOrigMs,
@@ -817,6 +846,7 @@ export function rowsFromSonioxTokens(tokens: Token[], opts?: { provisional?: boo
       } else if (!current.speaker && speaker) {
         current.speaker = speaker;
       }
+      rememberSpokenLang(current, token);
       if (!current.origLang && token.language && (lang || !/\p{L}/u.test(token.text))) {
         current.origLang = token.language;
       }

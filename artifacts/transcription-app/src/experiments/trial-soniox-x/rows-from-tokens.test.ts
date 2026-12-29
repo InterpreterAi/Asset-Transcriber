@@ -121,6 +121,35 @@ describe("rowsFromSonioxTokens", () => {
     expect(rows[0]?.origFinal).toContain("Fern Street. First Health. Uh, 11375.");
   });
 
+  it("keeps each mixed-language translation on that bubble, opposite language included", () => {
+    const rows = rowsFromSonioxTokens([
+      tok({ text: "How much was there?", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: "كم كان المبلغ؟", speaker: "1", language: "ar", translation_status: "translation", source_language: "en" }),
+      tok({ text: "<end>", speaker: "1" }),
+      tok({ text: "عشرة آلاف. ", speaker: "2", language: "ar", translation_status: "original" }),
+      tok({ text: "Ten thousand. ", speaker: "2", language: "en", translation_status: "translation", source_language: "ar" }),
+      tok({ text: "She gave me cash.", speaker: "2", language: "en", translation_status: "original" }),
+      tok({ text: "أعطتني نقدًا.", speaker: "2", language: "ar", translation_status: "translation", source_language: "en" }),
+    ]);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.transFinal).toBe("كم كان المبلغ؟");
+    expect(rows[1]?.origFinal).toBe("عشرة آلاف. She gave me cash.");
+    expect(rows[1]?.transFinal).toBe("Ten thousand. أعطتني نقدًا.");
+
+    const reverse = rowsFromSonioxTokens([
+      tok({ text: "لازم أروح.", speaker: "2", language: "ar", translation_status: "original" }),
+      tok({ text: "I have to go.", speaker: "2", language: "en", translation_status: "translation", source_language: "ar" }),
+      tok({ text: "<end>", speaker: "2" }),
+      tok({ text: "Okay, wait. ", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: "العنوان هنا.", speaker: "1", language: "ar", translation_status: "original" }),
+      tok({ text: "حسنًا، انتظر. ", speaker: "1", language: "ar", translation_status: "translation", source_language: "en" }),
+      tok({ text: "The address is here.", speaker: "1", language: "en", translation_status: "translation", source_language: "ar" }),
+    ]);
+    expect(reverse[0]?.transFinal).toBe("I have to go.");
+    expect(reverse[1]?.origFinal).toBe("Okay, wait. العنوان هنا.");
+    expect(reverse[1]?.transFinal).toBe("حسنًا، انتظر. The address is here.");
+  });
+
   it("puts a late translation on the same speaker's mixed bubble", () => {
     const rows = rowsFromSonioxTokens([
       tok({ text: "What bills were you given?", speaker: "1", language: "en", translation_status: "original" }),

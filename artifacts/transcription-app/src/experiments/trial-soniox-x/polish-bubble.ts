@@ -39,3 +39,22 @@ export function shouldRequestSonioxXPolish(original: string): boolean {
   if (text.length < 8) return false;
   return text.split(/\s+/u).filter(Boolean).length >= 3;
 }
+
+/**
+ * Polish rewrites one finished line into one target language.
+ * A bubble that mixes the two call languages must keep Soniox two-way output:
+ * each spoken language stays translated into the other.
+ */
+export function sonioxXOriginalMixesLanguages(
+  original: string,
+  spokenLangs: readonly string[] | undefined,
+  langA: string,
+  langB: string,
+): boolean {
+  const langs = new Set((spokenLangs ?? []).map((lang) => lang.split("-")[0]?.toLowerCase()).filter(Boolean));
+  if (langs.size > 1) return true;
+  const a = langA.split("-")[0]?.toLowerCase() ?? "";
+  const b = langB.split("-")[0]?.toLowerCase() ?? "";
+  if (a !== "ar" && b !== "ar") return false;
+  return /[\u0600-\u06FF]/u.test(original) && /[A-Za-z]/u.test(original);
+}

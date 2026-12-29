@@ -68,6 +68,7 @@ import { applyFaithfulMeaningFixes } from "./meaning-locks";
 import {
   glossaryForPolishLine,
   shouldRequestSonioxXPolish,
+  sonioxXOriginalMixesLanguages,
   sonioxXPolishKey,
   sonioxXPolishTargetLang,
 } from "./polish-bubble";
@@ -1001,6 +1002,7 @@ export default function TrialSonioxXWorkspace() {
     finalRows.forEach((row, index) => {
       const original = row.origFinal.trim();
       if (!original || row.origPartial || !shouldRequestSonioxXPolish(original)) return;
+      if (sonioxXOriginalMixesLanguages(original, row.spokenLangs, languageA.code, languageB.code)) return;
       const key = sonioxXPolishKey(row, index);
       if (polishRequestedRef.current.has(key)) return;
       polishRequestedRef.current.add(key);
