@@ -781,6 +781,21 @@ describe("attachNonFinalRows", () => {
     expect(new Set(live.map((row) => row.id)).size).toBe(live.length);
   });
 
+  it("still writes the next sentence after a stuck Yes partial", () => {
+    const finalized = rowsFromSonioxTokens([
+      tok({ text: "I didn't catch you.", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: "Yes.", speaker: "2", language: "en", translation_status: "original" }),
+    ]);
+    const stuck = attachNonFinalRows(finalized, [
+      tok({ text: "Yes.", language: "en", translation_status: "original", is_final: false }),
+    ]);
+    expect(stuck.some((row) => `${row.origFinal}${row.origPartial}`.includes("Yes."))).toBe(true);
+    const next = attachNonFinalRows(finalized, [
+      tok({ text: "Can you repeat the date?", speaker: "1", language: "en", translation_status: "original", is_final: false }),
+    ]);
+    expect(next.map((row) => `${row.origFinal}${row.origPartial}`).join(" ")).toContain("Can you repeat the date?");
+  });
+
   it("paints a live translation on its own final original, then continues the live row", () => {
     const finalized = rowsFromSonioxTokens([
       tok({ text: "How much?", speaker: "1", language: "en", translation_status: "original" }),

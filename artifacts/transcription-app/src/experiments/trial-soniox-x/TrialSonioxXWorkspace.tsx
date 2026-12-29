@@ -677,6 +677,7 @@ export default function TrialSonioxXWorkspace() {
     onSpeechActivity: () => {
       resetInactivityRef.current?.();
     },
+    getInputLevel: () => meterHandleRef.current?.getLevel() ?? 0,
   });
 
   const recording = isActiveState(state) || reconnecting;
