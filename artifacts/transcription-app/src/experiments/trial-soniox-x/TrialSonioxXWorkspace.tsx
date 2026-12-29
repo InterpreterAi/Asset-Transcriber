@@ -71,7 +71,7 @@ import {
   sonioxXPolishKey,
   sonioxXPolishTargetLang,
 } from "./polish-bubble";
-import { langDir, attachNonFinalRows, rowsFromSonioxTokens, snapshotLinesFromSonioxXRows, stripeClassesForRows, type SonioxXRow } from "./rows-from-tokens";
+import { langDir, attachNonFinalRows, calmSonioxXRepeatedText, rowsFromSonioxTokens, snapshotLinesFromSonioxXRows, stripeClassesForRows, type SonioxXRow } from "./rows-from-tokens";
 import {
   flushAdminSessionTranscriptDownload,
   isAdminTranscriptDownloadOwner,
@@ -240,13 +240,13 @@ const SonioxXTranscriptRow = memo(function SonioxXTranscriptRow({
   readingReady: boolean;
   readingFailed: boolean;
 }) {
-  const orig = `${row.origFinal}${row.origPartial}`;
-  const transRaw = `${row.transFinal}${row.transPartial}`;
+  const orig = calmSonioxXRepeatedText(`${row.origFinal}${row.origPartial}`);
+  const transRaw = calmSonioxXRepeatedText(`${row.transFinal}${row.transPartial}`);
   // Option A: pin against the FULL local glossary (not just the 9.9k Soniox
   // session slice). Apply on live partials too so glossary wording shows as
   // soon as the original phrase is present — not only after finalize.
   const transPinned = applyExactGlossaryPins(orig, transRaw, pinPairs);
-  const trans = applyFaithfulMeaningFixes(orig, transPinned);
+  const trans = calmSonioxXRepeatedText(applyFaithfulMeaningFixes(orig, transPinned));
   const origDir = dominantBidiDir(orig, langDir(row.origLang));
   const transDir = dominantBidiDir(trans, langDir(row.transLang));
   const showReading = readingMode !== "off";
@@ -993,7 +993,7 @@ export default function TrialSonioxXWorkspace() {
       rows.map((row, index) => {
         const polished = polishMap[sonioxXPolishKey(row, index)];
         if (!polished || row.origPartial) return row;
-        return { ...row, transFinal: polished, transPartial: "" };
+        return { ...row, transFinal: calmSonioxXRepeatedText(polished), transPartial: "" };
       }),
     [polishMap, rows],
   );

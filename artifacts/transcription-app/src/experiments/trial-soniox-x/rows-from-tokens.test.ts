@@ -555,6 +555,82 @@ describe("rowsFromSonioxTokens", () => {
     expect(rows[0]?.origFinal).toBe("Yesterday and today, she cried. Yes. Yes. Yes. أنا، أنا، أنا، كما تعلم.");
   });
 
+  it("stops a mixed حسنًا translation wall and keeps the real sentence", () => {
+    const wall =
+      "حسنًا. لهذه بعض أدوية الصباح لأعطيها إياها الآن. حسنًا. حسنًا حسنًا حسنًا حسن حسنًا حسنًا حسن حسنًا حسنًا حسنًا حسنًا";
+    const rows = rowsFromSonioxTokens([
+      tok({
+        text: "Okay. I have some morning meds to give her right now. Okay.",
+        speaker: "1",
+        language: "en",
+        translation_status: "original",
+      }),
+      tok({ text: wall, speaker: "1", language: "ar", translation_status: "translation" }),
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.origFinal).toBe("Okay. I have some morning meds to give her right now. Okay.");
+    expect(rows[0]?.transFinal).toBe("حسنًا. لهذه بعض أدوية الصباح لأعطيها إياها الآن. حسنًا.");
+  });
+
+  it("drops later translation-only Okay copies and keeps the next real line", () => {
+    const tokens: Token[] = [
+      tok({
+        text: "Okay. I have some morning meds to give her right now.",
+        speaker: "1",
+        language: "en",
+        translation_status: "original",
+      }),
+      tok({
+        text: "حسنًا. لهذه بعض أدوية الصباح لأعطيها إياها الآن.",
+        speaker: "1",
+        language: "ar",
+        translation_status: "translation",
+      }),
+      tok({ text: "<end>", speaker: "1" }),
+    ];
+    for (let i = 0; i < 8; i++) {
+      tokens.push(tok({ text: i % 2 === 0 ? " حسنًا" : " حسن", speaker: "1", language: "ar", translation_status: "translation" }));
+      tokens.push(tok({ text: "<end>", speaker: "1" }));
+    }
+    tokens.push(tok({ text: " The dose is ready.", speaker: "1", language: "en", translation_status: "original" }));
+    tokens.push(tok({ text: " الجرعة جاهزة.", speaker: "1", language: "ar", translation_status: "translation" }));
+    const kept = dropRepeatedAckFinals(tokens);
+    const rows = rowsFromSonioxTokens(kept);
+    const spoken = rows.map((row) => row.origFinal).join(" ");
+    const translated = rows.map((row) => row.transFinal).join(" ");
+    expect(spoken).toContain("morning meds");
+    expect(spoken).toContain("The dose is ready.");
+    expect(translated).toContain("الجرعة جاهزة.");
+    expect(translated.match(/حسنًا|حسن/g)?.length ?? 0).toBeLessThanOrEqual(3);
+  });
+
+  it("collapses a glued حسنًا tail after a real translation", () => {
+    const rows = rowsFromSonioxTokens([
+      tok({ text: "Okay. I have some morning meds.", speaker: "1", language: "en", translation_status: "original" }),
+      tok({
+        text: `حسنًا. لهذه بعض أدوية الصباح. ${"حسنًا".repeat(12)}`,
+        speaker: "1",
+        language: "ar",
+        translation_status: "translation",
+      }),
+    ]);
+    expect(rows[0]?.transFinal).toBe("حسنًا. لهذه بعض أدوية الصباح. حسنًا");
+  });
+
+  it("keeps two real حسنًا translations and one spoken حسن", () => {
+    const rows = rowsFromSonioxTokens([
+      tok({ text: "Okay.", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: "حسنًا.", speaker: "1", language: "ar", translation_status: "translation" }),
+      tok({ text: "<end>", speaker: "1" }),
+      tok({ text: " Okay.", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: " حسنًا.", speaker: "1", language: "ar", translation_status: "translation" }),
+      tok({ text: "حسن", speaker: "2", language: "ar", translation_status: "original" }),
+      tok({ text: "Hassan", speaker: "2", language: "en", translation_status: "translation" }),
+    ]);
+    expect(rows.map((row) => row.origFinal.trim()).join(" ")).toContain("حسن");
+    expect(rows.map((row) => row.transFinal.trim()).join(" ")).toContain("حسنًا. حسنًا.");
+  });
+
   it("shows the same short word again after real speech", () => {
     const rows = rowsFromSonioxTokens([
       tok({ text: "10.", speaker: "1", language: "en", translation_status: "original" }),

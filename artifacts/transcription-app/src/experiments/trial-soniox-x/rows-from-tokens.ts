@@ -326,6 +326,16 @@ function unitKey(unit: string): string {
   return unit.replace(/[\p{P}\p{S}\p{M}]+/gu, "").toLowerCase();
 }
 
+/**
+ * Repeat detection only. "حسن" and "حسنًا" are the same stuck Okay loop,
+ * even though a single "حسن" is not treated as an acknowledgement.
+ */
+function collapseWordKey(word: string): string {
+  const bare = unitKey(word);
+  if (bare === "حسن") return "حسنا";
+  return bare;
+}
+
 /** Quiet-audio loop words. A real "yes, yes" stays; a wall of them does not. */
 const ACK_KEYS = new Set([
   "yes", "yeah", "yep", "yup", "ya",
@@ -396,6 +406,16 @@ function loopKey(text: string): string | null {
   return key;
 }
 
+/** Same short loop, including حسن / حسنًا spelling drift in the translation column. */
+function repeatLoopKey(text: string): string | null {
+  const words = text.trim().split(/[\s\p{P}\p{S}]+/u).filter(Boolean);
+  if (words.length === 0 || words.length > SHORT_LOOP_MAX_WORDS) return null;
+  const keys = words.map((word) => collapseWordKey(word));
+  if (keys.some((key) => !key)) return null;
+  if (keys.every((key) => key === "حسنا" || ACK_LOOP_KEY[key] === "ok")) return "ack:ok";
+  return loopKey(text);
+}
+
 function phraseWords(text: string): string[] {
   return text
     .trim()
@@ -413,12 +433,12 @@ function repeatedShortPhrase(text: string): { key: string; count: number; unitWo
     const count = words.length / size;
     if (count < 4) continue;
     const unit = words.slice(0, size).join(" ");
-    const key = loopKey(unit);
+    const key = repeatLoopKey(unit);
     if (!key) continue;
     let same = true;
     for (let copy = 1; copy < count && same; copy++) {
       const next = words.slice(copy * size, copy * size + size).join(" ");
-      if (loopKey(next) !== key) same = false;
+      if (repeatLoopKey(next) !== key) same = false;
     }
     if (same) return { key, count, unitWords: size };
   }
@@ -432,9 +452,9 @@ function collapseRepeatedShortPhrases(text: string): string {
     let collapsed = false;
     let i = 0;
     while (i < chunks.length) {
-      const key = loopKey(chunks[i] ?? "");
+      const key = repeatLoopKey(chunks[i] ?? "");
       let j = i + 1;
-      while (j < chunks.length && key && loopKey(chunks[j] ?? "") === key) j += 1;
+      while (j < chunks.length && key && repeatLoopKey(chunks[j] ?? "") === key) j += 1;
       if (key && j - i >= 4) {
         kept.push(chunks[i]!);
         collapsed = true;
@@ -495,7 +515,86 @@ export function dropRepeatedAckFinals(tokens: Token[]): Token[] {
     keptAck = key ? 1 : 0;
     out.push(token);
   }
-  return dropRepeatedShortPhraseFinals(out);
+  return dropRepeatedTranslationFinals(dropRepeatedShortPhraseFinals(out));
+}
+
+/** One finished short translation copy. "حسنًا حسنًا" is two copies, not one phrase. */
+function translationCopyKey(text: string): string | null {
+  const words = phraseWords(text);
+  if (words.length === 1) return repeatLoopKey(text);
+  if (words.length !== 2) return null;
+  const first = repeatLoopKey(words[0] ?? "");
+  const second = repeatLoopKey(words[1] ?? "");
+  if (first && first === second) return null;
+  return repeatLoopKey(text);
+}
+
+/**
+ * Originals can stay still while Soniox keeps finalizing the same short
+ * translation ("حسنًا", "حسن"). Keep the first two copies, then drop later
+ * translation copies until new original speech arrives.
+ */
+function dropRepeatedTranslationFinals(tokens: Token[]): Token[] {
+  const out: Token[] = [];
+  let lastKey: string | null = null;
+  let kept = 0;
+  let buf: Token[] = [];
+
+  const flush = (drop: boolean) => {
+    if (!drop) out.push(...buf);
+    buf = [];
+  };
+
+  const decideBuffer = () => {
+    const text = buf.map((token) => token.text ?? "").join("");
+    const key = translationCopyKey(text);
+    if (!key || !key.startsWith("ack:")) {
+      flush(false);
+      if (text.trim()) {
+        lastKey = null;
+        kept = 0;
+      }
+      return;
+    }
+    let drop = false;
+    if (key && key === lastKey) {
+      kept += 1;
+      drop = kept > 2;
+    } else {
+      lastKey = key;
+      kept = key ? 1 : 0;
+    }
+    flush(drop);
+  };
+
+  for (const token of tokens) {
+    if (!token.text || token.text === "<end>") {
+      if (buf.length > 0) decideBuffer();
+      out.push(token);
+      continue;
+    }
+    if (token.translation_status !== "translation") {
+      if (buf.length > 0) decideBuffer();
+      if (/\p{L}/u.test(token.text)) {
+        lastKey = null;
+        kept = 0;
+      }
+      out.push(token);
+      continue;
+    }
+    const pending = buf.map((item) => item.text ?? "").join("");
+    if (buf.length > 0 && translationCopyKey(pending)) decideBuffer();
+    buf.push(token);
+    const text = buf.map((item) => item.text ?? "").join("");
+    if (translationCopyKey(text)) continue;
+    if (phraseWords(text).length > SHORT_LOOP_MAX_WORDS) {
+      flush(false);
+      lastKey = null;
+      kept = 0;
+    }
+  }
+  if (buf.length > 0) decideBuffer();
+  return out;
 }
 
 function spokenOriginalText(tokens: Token[]): string {
@@ -568,9 +667,9 @@ function collapseStutter(text: string): string {
     let collapsed = false;
     let i = 0;
     while (i < parts.length) {
-      const key = unitKey(parts[i] ?? "");
+      const key = collapseWordKey(parts[i] ?? "");
       let j = i + 1;
-      while (j < parts.length && key && unitKey(parts[j] ?? "") === key) j += 1;
+      while (j < parts.length && key && collapseWordKey(parts[j] ?? "") === key) j += 1;
       if (shouldCollapseRun(key, j - i)) {
         kept.push(parts[i]!);
         collapsed = true;
@@ -589,10 +688,27 @@ function collapseStutter(text: string): string {
     if (unit && /[\p{L}\p{N}]/u.test(unit)) return `${lead}${unit}${tail}`;
   }
 
+  const gluedTail = collapseGluedRepeatTail(core);
+  if (gluedTail !== core) return `${lead}${gluedTail}${tail}`;
+
   const phrases = collapseRepeatedShortPhrases(text);
   if (phrases !== text) return phrases;
 
   return text;
+}
+
+/** "الآن. حسنًاحسنًاحسنًا" keeps one copy. Two glued copies stay. */
+function collapseGluedRepeatTail(core: string): string {
+  const match = /^(.*?)([\p{L}\p{M}]{2,16}?)\2{2,}$/u.exec(core);
+  if (!match) return core;
+  const unit = match[2] ?? "";
+  if (!unit || !/[\p{L}\p{N}]/u.test(unit)) return core;
+  return `${match[1] ?? ""}${unit}`;
+}
+
+/** Display safety net for either column, including a polished translation. */
+export function calmSonioxXRepeatedText(text: string): string {
+  return collapseStutter(text);
 }
 
 function rowOrigText(row: SonioxXRow): string {
@@ -732,15 +848,17 @@ export function attachNonFinalRows(finalized: SonioxXRow[], nonFinalTokens: Toke
     out[idx] = mergeLiveRow(out[idx]!, lead);
     live = live.slice(1);
   }
-  if (live.length === 0) return withStableLiveRowIds(committed, out);
-  if (out.length === 0) return withStableLiveRowIds(committed, live);
+  if (live.length === 0) return withStableLiveRowIds(committed, out).map(calmStutterInRow);
+  if (out.length === 0) return withStableLiveRowIds(committed, live).map(calmStutterInRow);
   const last = out[out.length - 1]!;
   const firstLive = withInheritedLiveSpeaker(last, live[0]!);
   live = [firstLive, ...live.slice(1)];
   if (shouldOpenNewRow(last, firstLive, firstLive.lastOrigMs, true)) {
-    return withStableLiveRowIds(committed, [...out, ...live]);
+    return withStableLiveRowIds(committed, [...out, ...live]).map(calmStutterInRow);
   }
-  return withStableLiveRowIds(committed, [...out.slice(0, -1), mergeLiveRow(last, firstLive), ...live.slice(1)]);
+  return withStableLiveRowIds(committed, [...out.slice(0, -1), mergeLiveRow(last, firstLive), ...live.slice(1)]).map(
+    calmStutterInRow,
+  );
 }
 
 /**
@@ -887,9 +1005,11 @@ export function snapshotLinesFromSonioxXRows(rows: SonioxXRow[]): {
   transcriptLines: string[];
   translationLines: string[];
 } {
-  const transcriptLines = rows.map((r) => `${r.origFinal}${r.origPartial}`);
+  const transcriptLines = rows.map((r) => calmSonioxXRepeatedText(`${r.origFinal}${r.origPartial}`));
   const translationLines = rows.map((r) =>
-    applyFaithfulMeaningFixes(`${r.origFinal}${r.origPartial}`, `${r.transFinal}${r.transPartial}`),
+    calmSonioxXRepeatedText(
+      applyFaithfulMeaningFixes(`${r.origFinal}${r.origPartial}`, `${r.transFinal}${r.transPartial}`),
+    ),
   );
   while (translationLines.length < transcriptLines.length) translationLines.push("");
   while (transcriptLines.length < translationLines.length) transcriptLines.push("");
