@@ -618,18 +618,33 @@ describe("attachNonFinalRows", () => {
     expect(grown[0]?.origPartial).toBe("عشرة آلاف جنيه");
   });
 
-  it("opens a live bubble when the other speaker starts talking", () => {
+  it("keeps a live word on the current line when Soniox briefly retags the speaker", () => {
     const finalized = rowsFromSonioxTokens([
+      tok({ text: "Okay. Are you traveling", speaker: "1", language: "en", translation_status: "original" }),
+    ]);
+    const frames = [
+      [tok({ text: " with", speaker: "1", language: "en", translation_status: "original", is_final: false })],
+      [tok({ text: " with", speaker: "2", language: "en", translation_status: "original", is_final: false })],
+      [tok({ text: "w", speaker: "2", language: "ar", translation_status: "original", is_final: false })],
+      [tok({ text: " with any", speaker: "1", language: "en", translation_status: "original", is_final: false })],
+    ];
+    for (const partials of frames) {
+      const live = attachNonFinalRows(finalized, partials);
+      expect(live).toHaveLength(1);
+      expect(live[0]?.id).toBe("sx-1");
+      expect(live[0]?.origPartial).toBe(partials[0]!.text);
+    }
+  });
+
+  it("still opens the other speaker's bubble once those words are final", () => {
+    const rows = rowsFromSonioxTokens([
       tok({ text: "How much was there?", speaker: "1", language: "en", translation_status: "original" }),
+      tok({ text: "عشرة آلاف", speaker: "2", language: "ar", translation_status: "original" }),
     ]);
-    const live = attachNonFinalRows(finalized, [
-      tok({ text: "عشرة آلاف", speaker: "2", language: "ar", translation_status: "original", is_final: false }),
-    ]);
-    expect(live).toHaveLength(2);
-    expect(live[1]?.origPartial).toBe("عشرة آلاف");
-    expect(live[0]?.id).toBe("sx-1");
-    expect(live[1]?.id).toBe("live-1");
-    expect(new Set(live.map((row) => row.id)).size).toBe(live.length);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.origFinal).toBe("How much was there?");
+    expect(rows[1]?.origFinal).toBe("عشرة آلاف");
+    expect(rows[1]?.speaker).toBe("2");
   });
 
   it("does not open a live bubble for another copy of the same short word", () => {
