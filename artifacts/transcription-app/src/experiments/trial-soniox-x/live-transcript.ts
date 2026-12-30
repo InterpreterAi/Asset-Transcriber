@@ -14,6 +14,7 @@ import {
   isLoopText,
   rowsFromSonioxTokens,
   SAME_SPEAKER_PAUSE_MS,
+  type ClosingToken,
   type SonioxXRow,
 } from "./rows-from-tokens";
 import { stripSpokenFillers } from "./strip-fillers";
@@ -66,7 +67,8 @@ function isCleanStart(tokens: readonly Token[], index: number): boolean {
     typeof first.end_ms === "number" &&
     typeof last.end_ms === "number" &&
     first.end_ms - last.end_ms >= SAME_SPEAKER_PAUSE_MS;
-  if (first.speaker === last.speaker && !paused) {
+  const closed = (tokens[index - 1] as ClosingToken).closesBubble === true;
+  if (first.speaker === last.speaker && !paused && !closed) {
     // One speaker id for both people: a clear language switch opens the bubble.
     const now = solidLanguage(tokens, index, 1);
     const then = solidLanguage(tokens, index - 2, -1);
@@ -96,6 +98,18 @@ export class LiveTranscript {
       this.recent.push(token);
       if (token.text === "<end>") this.endCount += 1;
     }
+    this.cached = null;
+  }
+
+  /**
+   * Finish the newest bubble for good. Its better translation shows from here on,
+   * and the next words open a new bubble, so the two can never overlap.
+   */
+  closeLastRow(): void {
+    const index = this.recent.length - 1;
+    const last = this.recent[index] as ClosingToken | undefined;
+    if (last?.text !== "<end>" || last.closesBubble) return;
+    this.recent[index] = { ...last, closesBubble: true } as ClosingToken;
     this.cached = null;
   }
 

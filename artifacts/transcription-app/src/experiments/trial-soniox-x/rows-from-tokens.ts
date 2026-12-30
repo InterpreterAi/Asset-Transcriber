@@ -5,6 +5,13 @@ import { hasWords, stripSpokenFillers, stripTranslatedFillers } from "./strip-fi
 /** Same speaker, 10s audio gap → new bubble. */
 export const SAME_SPEAKER_PAUSE_MS = 10000;
 
+/** An `<end>` that also closes the bubble: later speech always opens a new one. */
+export type ClosingToken = Token & { closesBubble?: true };
+
+function closesBubble(token: Token | undefined): boolean {
+  return (token as ClosingToken | undefined)?.closesBubble === true;
+}
+
 export type SonioxXRow = {
   id: string;
   speaker?: string;
@@ -15,6 +22,8 @@ export type SonioxXRow = {
   fillerLang?: string;
   /** Soniox marked the end of the utterance after the last spoken word. */
   ended?: boolean;
+  /** Finished for good. Its better translation can show, and nothing is added to it. */
+  closed?: boolean;
   /** Every spoken language in this bubble, borrowed words included. */
   spokenLangs?: string[];
   transLang?: string;
@@ -162,6 +171,7 @@ function effectiveSpokenSpeakers(tokens: Token[]): (string | undefined)[] {
  * A new bubble opens for:
  * - a new speaker (real diarization turn)
  * - the same speaker after a 10s pause
+ * - any speech after a closed bubble (see `LiveTranscript.closeLastRow`)
  * - the spoken language switching. Phone and tab audio often gives both people
  *   one speaker id, so language is the reliable sign that the other one talks.
  *   A few borrowed words inside a sentence ("WhatsApp") stay in that bubble.
@@ -551,13 +561,15 @@ function dropRepeatedShortPhraseFinals(tokens: Token[]): Token[] {
     if (!dropThis) {
       out.push(...utterance);
       if (endToken) out.push(endToken);
+    } else if (endToken && closesBubble(endToken)) {
+      out.push(endToken);
     }
     utterance = [];
   };
 
   for (const token of tokens) {
     if (token.text === "<end>") {
-      if (dropping && utterance.length === 0) continue;
+      if (dropping && utterance.length === 0 && !closesBubble(token)) continue;
       finishUtterance(token);
       continue;
     }
@@ -681,7 +693,7 @@ export function dropRepeatedAckFinals(tokens: Token[]): Token[] {
   let dropping = false;
   for (const token of tokens) {
     if (!token.text || token.text === "<end>") {
-      if (!dropping) out.push(token);
+      if (!dropping || closesBubble(token)) out.push(token);
       continue;
     }
     if (token.translation_status === "translation") {
@@ -859,6 +871,7 @@ function calmRepeatedShortRows(rows: SonioxXRow[]): SonioxXRow[] {
 }
 
 function shouldOpenNewRow(current: SonioxXRow, nextOrigMs?: number): boolean {
+  if (current.closed) return true;
   // Live speaker tags are provisional. Soniox docs: real-time diarization can
   // briefly switch the speaker, then settle as more audio arrives.
   // https://docs.soniox.com/stt/concepts/speaker-diarization
@@ -898,7 +911,8 @@ export function attachNonFinalRows(finalized: SonioxXRow[], nonFinalTokens: Toke
   // call again on every live word is what made long sessions fall behind.
   const committed = finalized;
   if (nonFinalTokens.length === 0) return committed;
-  let live = rowsFromSonioxTokens(nonFinalTokens, { provisional: true, after: finalized[finalized.length - 1] })
+  const before = finalized[finalized.length - 1];
+  let live = rowsFromSonioxTokens(nonFinalTokens, { provisional: true, after: before?.closed ? undefined : before })
     .filter(rowHasVisibleText)
     // The live translation of a removed "um" must not land on someone else's line.
     .filter((row) => rowHasOriginal(row) || !isOnlyTranslatedFiller(row));
@@ -975,7 +989,10 @@ export function rowsFromSonioxTokens(
     if (!token.text) continue;
     if (token.text === "<end>") {
       const open = current as SonioxXRow | null;
-      if (open && rowHasOriginal(open)) open.ended = true;
+      if (open && rowHasOriginal(open)) {
+        open.ended = true;
+        if (closesBubble(token)) open.closed = true;
+      }
       continue;
     }
 
@@ -1000,7 +1017,7 @@ export function rowsFromSonioxTokens(
       const translationOnly = Boolean(current && !rowHasOriginal(current) && rowHasVisibleText(current));
       // Non-final tokens can carry a temporary speaker tag. Splitting them
       // opens a second live bubble for one frame, then the word jumps back.
-      const opensRow = !current || (!midWord && speakerChanged && !provisional) || longPause || translationOnly;
+      const opensRow = !current || current.closed || (!midWord && speakerChanged && !provisional) || longPause || translationOnly;
       const before = opensRow ? (rows.length === 0 ? opts?.after : undefined) : current!;
       const beforeText = before ? rowOrigText(before) : "";
       let turnLang = before?.turnLang;

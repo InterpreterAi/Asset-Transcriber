@@ -22,6 +22,7 @@ import type { SonioxXRow } from "./rows-from-tokens";
 import { LiveTranscript } from "./live-transcript";
 import { liveConnectionIsStuck } from "./live-session-health";
 import { StuckSpeech } from "./stuck-speech";
+import { shouldCloseBubble } from "./polish-bubble";
 
 /** A fresh stream uses one key, and a session may take 40 keys an hour. */
 const STUCK_SPEECH_COOLDOWN_MS = 100_000;
@@ -99,6 +100,8 @@ export default function useSonioxClient({
   const stuckSpeechRef = useRef(new StuckSpeech());
   const lastStuckRestartRef = useRef(0);
   const showingRetryRef = useRef(false);
+  /** Audio time of the last spoken word on this stream. */
+  const lastWordMsRef = useRef(0);
   /** A new stream starts mid-sentence with no leading space. Add one per column. */
   const needsGapRef = useRef({ original: false, translation: false });
   const nonFinalRef = useRef<Token[]>([]);
@@ -166,6 +169,7 @@ export default function useSonioxClient({
     cancelTokenFlush();
     transcriptRef.current = new LiveTranscript();
     stuckSpeechRef.current.reset();
+    lastWordMsRef.current = 0;
     needsGapRef.current = { original: false, translation: false };
     nonFinalRef.current = [];
     setFinalRows([]);
@@ -212,6 +216,8 @@ export default function useSonioxClient({
     // Drop the key from the first Start so the next socket gets a fresh one.
     pendingStartKeyRef.current = null;
     stuckSpeechRef.current.restart();
+    // Audio time starts at zero again on a new stream.
+    lastWordMsRef.current = 0;
     // The first tries are quick and usually work. After that, say so: a call that
     // looks live but writes nothing is worse than an honest message.
     showingRetryRef.current = reconnectAttemptRef.current >= 3;
@@ -356,6 +362,18 @@ export default function useSonioxClient({
 
         if (newFinalTokens.length > 0) {
           transcriptRef.current.push(newFinalTokens);
+        }
+        // Measured in audio time, so a slow network does not count as silence.
+        for (const token of result.tokens) {
+          if (token.translation_status === "translation" || !/[\p{L}\p{N}]/u.test(token.text) || token.text === "<end>") continue;
+          lastWordMsRef.current = Math.max(lastWordMsRef.current, token.end_ms ?? result.total_audio_proc_ms);
+        }
+        if (translationConfig?.type === "two_way" && newNonFinalTokens.length === 0) {
+          const quietMs = result.total_audio_proc_ms - lastWordMsRef.current;
+          const newest = transcriptRef.current.rows().at(-1);
+          if (shouldCloseBubble(newest, quietMs, translationConfig.language_a, translationConfig.language_b)) {
+            transcriptRef.current.closeLastRow();
+          }
         }
         const stuck = stuckSpeechRef.current.push(newFinalTokens, newNonFinalTokens, Date.now());
         nonFinalRef.current = stuckSpeechRef.current.hidesLive(newNonFinalTokens) ? [] : newNonFinalTokens;

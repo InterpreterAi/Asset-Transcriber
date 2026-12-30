@@ -67,12 +67,13 @@ import {
 import { applyFaithfulMeaningFixes } from "./meaning-locks";
 import {
   glossaryForPolishLine,
-  shouldRequestSonioxXPolish,
-  sonioxXOriginalMixesLanguages,
+  sonioxXFitsPolish,
   sonioxXPolishKey,
   sonioxXPolishTargetLang,
+  sonioxXRowGetsPolish,
+  withPolish,
 } from "./polish-bubble";
-import { langDir, attachNonFinalRows, calmSonioxXRepeatedText, snapshotLinesFromSonioxXRows, stripeClassesForRows, type SonioxXRow } from "./rows-from-tokens";
+import { langDir, attachNonFinalRows, snapshotLinesFromSonioxXRows, stripeClassesForRows, type SonioxXRow } from "./rows-from-tokens";
 import {
   flushAdminSessionTranscriptDownload,
   isAdminTranscriptDownloadOwner,
@@ -968,13 +969,8 @@ export default function TrialSonioxXWorkspace() {
   const polishRequestedRef = useRef(new Set<string>());
   const polishEndCountRef = useRef(0);
   const displayRows = useMemo(
-    () =>
-      rows.map((row, index) => {
-        const polished = polishMap[sonioxXPolishKey(row, index)];
-        if (!polished || row.origPartial) return row;
-        return { ...row, transFinal: calmSonioxXRepeatedText(polished), transPartial: "" };
-      }),
-    [polishMap, rows],
+    () => withPolish(rows, finalRows.length, polishMap),
+    [finalRows.length, polishMap, rows],
   );
   const rowStripeClasses = useMemo(() => stripeClassesForRows(displayRows), [displayRows]);
   rowsRef.current = displayRows;
@@ -1002,8 +998,7 @@ export default function TrialSonioxXWorkspace() {
       const key = sonioxXPolishKey(row, index);
       if (polishRequestedRef.current.has(key)) return;
       const original = row.origFinal.trim();
-      if (!original || row.origPartial || !shouldRequestSonioxXPolish(original)) return;
-      if (sonioxXOriginalMixesLanguages(original, row.spokenLangs, languageA.code, languageB.code)) return;
+      if (!sonioxXRowGetsPolish(row, languageA.code, languageB.code) || !sonioxXFitsPolish(row)) return;
       polishRequestedRef.current.add(key);
       const langs = sonioxXPolishTargetLang(row.origLang, languageA.code, languageB.code);
       const draft = `${row.transFinal}${row.transPartial}`.trim();

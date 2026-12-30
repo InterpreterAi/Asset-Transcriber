@@ -1,5 +1,15 @@
 import type { GlossaryTerm } from "./interpreter-glossary";
-import type { SonioxXRow } from "./rows-from-tokens";
+import { calmSonioxXRepeatedText, type SonioxXRow } from "./rows-from-tokens";
+
+/**
+ * Silence after a finished sentence before its bubble closes. This is the only
+ * number for both things: the better translation shows at this moment, and speech
+ * after it opens a new bubble. Speech before it continues the same bubble.
+ */
+export const CLOSE_BUBBLE_AFTER_MS = 1500;
+
+/** The server reads this much of a line. A longer one would lose its last words. */
+const MAX_POLISH_CHARS = 800;
 
 export function sonioxXPolishKey(row: SonioxXRow, index: number): string {
   return `${index}|${row.speaker ?? ""}|${row.origFinal.trim()}`;
@@ -38,6 +48,39 @@ export function shouldRequestSonioxXPolish(original: string): boolean {
   const text = original.trim();
   if (text.length < 8) return false;
   return text.split(/\s+/u).filter(Boolean).length >= 3;
+}
+
+/** Bubbles that get the better translation. Only these close early. */
+export function sonioxXRowGetsPolish(row: SonioxXRow, langA: string, langB: string): boolean {
+  const original = row.origFinal.trim();
+  if (!original || row.origPartial || !shouldRequestSonioxXPolish(original)) return false;
+  return !sonioxXOriginalMixesLanguages(original, row.spokenLangs, langA, langB);
+}
+
+export function sonioxXFitsPolish(row: SonioxXRow): boolean {
+  return row.origFinal.trim().length <= MAX_POLISH_CHARS;
+}
+
+/** True when the newest bubble has been quiet long enough to close. */
+export function shouldCloseBubble(row: SonioxXRow | undefined, quietMs: number, langA: string, langB: string): boolean {
+  if (!row?.ended || row.closed || quietMs < CLOSE_BUBBLE_AFTER_MS) return false;
+  return sonioxXRowGetsPolish(row, langA, langB);
+}
+
+/**
+ * Show the better translation only on a bubble that can no longer grow. On an open
+ * one it would fall back to the literal text as soon as the person went on.
+ */
+export function withPolish(
+  rows: readonly SonioxXRow[],
+  finishedCount: number,
+  polished: Readonly<Record<string, string>>,
+): SonioxXRow[] {
+  return rows.map((row, index) => {
+    if (row.origPartial || !(row.closed || index < finishedCount - 1)) return row;
+    const text = polished[sonioxXPolishKey(row, index)];
+    return text ? { ...row, transFinal: calmSonioxXRepeatedText(text), transPartial: "" } : row;
+  });
 }
 
 /**
