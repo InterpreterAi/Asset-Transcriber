@@ -1,8 +1,9 @@
 import type { Token } from "@soniox/speech-to-text-web";
 import { applyFaithfulMeaningFixes } from "./meaning-locks";
+import { hasWords, stripSpokenFillers, stripTranslatedFillers } from "./strip-fillers";
 
 /** Same speaker, 10s audio gap → new bubble. */
-const SAME_SPEAKER_PAUSE_MS = 10000;
+export const SAME_SPEAKER_PAUSE_MS = 10000;
 
 export type SonioxXRow = {
   id: string;
@@ -351,6 +352,11 @@ function ackLoopKey(text: string): string | null {
   return mapped[0] ?? null;
 }
 
+/** A short reply or a repeated phrase, which the loop filters count across turns. */
+export function isLoopText(text: string): boolean {
+  return ackLoopKey(text) != null || repeatedShortPhrase(text) != null;
+}
+
 /** Same short loop, including حسن / حسنًا spelling drift in the translation column. */
 function repeatLoopKey(text: string): string | null {
   const words = text.trim().split(/[\s\p{P}\p{S}]+/u).filter(Boolean);
@@ -697,10 +703,47 @@ function calmStutterInRow(row: SonioxXRow): SonioxXRow {
   };
 }
 
+/** Clean the whole line, then keep the finished part separate from the live part. */
+function splitCleaned(final: string, joined: string, clean: (text: string) => string): [string, string] {
+  const all = clean(joined);
+  const done = clean(final);
+  return all.startsWith(done) ? [done, all.slice(done.length)] : [all, ""];
+}
+
+/** Row without uh / um / breaths. Null when the row was nothing else. */
+function withoutFillers(row: SonioxXRow): SonioxXRow | null {
+  const orig = rowOrigText(row);
+  const langs = [row.origLang, ...(row.spokenLangs ?? [])];
+  // "Um" arrives as "U" then "m". Hold a lone live "U" back so it does not flash.
+  const clean = (text: string) => {
+    const stripped = stripSpokenFillers(text, langs);
+    return row.origPartial && text === orig ? stripped.replace(/(^|\s)[Uu]$/u, "$1") : stripped;
+  };
+  const cleaned = clean(orig);
+  if (cleaned === orig) return row;
+  const cleanTrans = (text: string) => stripTranslatedFillers(cleaned, text, row.transLang);
+  const trans = rowTransText(row);
+  if (!hasWords(cleaned)) {
+    // Its translation is a filler too, in whatever way that language writes one.
+    // Anything longer is real text, so keep the row rather than lose words.
+    const rest = cleanTrans(trans).replace(/[^\p{L}\p{N}\s]/gu, "").trim();
+    return rest.length > 8 || rest.split(/\s+/u).length > 2 ? row : null;
+  }
+  const [origFinal, origPartial] = splitCleaned(row.origFinal, orig, clean);
+  const [transFinal, transPartial] = splitCleaned(row.transFinal, trans, cleanTrans);
+  return { ...row, origFinal, origPartial, transFinal, transPartial };
+}
+
 function calmRepeatedShortRows(rows: SonioxXRow[]): SonioxXRow[] {
   const out: SonioxXRow[] = [];
   let lastKey: string | null = null;
-  for (const row of rows) {
+  for (const raw of rows) {
+    const row = withoutFillers(raw);
+    if (!row) {
+      // Someone made a sound in between, so the next "Okay." is a new answer.
+      lastKey = null;
+      continue;
+    }
     const calmed = calmStutterInRow(row);
     const orig = rowOrigText(calmed);
     const key = loopKey(orig);
@@ -750,16 +793,24 @@ function mergeLiveRow(base: SonioxXRow, live: SonioxXRow): SonioxXRow {
   };
 }
 
+function isOnlyTranslatedFiller(row: SonioxXRow): boolean {
+  const text = rowTransText(row);
+  return hasWords(text) && !hasWords(stripTranslatedFillers("", text, row.transLang));
+}
+
 /**
  * Attach the current non-final hypothesis onto already-built final rows so
  * dense tab-audio partials do not rebuild the committed transcript.
  */
 export function attachNonFinalRows(finalized: SonioxXRow[], nonFinalTokens: Token[]): SonioxXRow[] {
-  // Committed rows are already calmed. Do not collapse the live hypothesis away:
-  // the speaker is still talking, and hiding that partial makes the word flash off.
-  const committed = calmRepeatedShortRows(finalized);
+  // Committed rows are already calmed by rowsFromSonioxTokens. Going over the whole
+  // call again on every live word is what made long sessions fall behind.
+  const committed = finalized;
   if (nonFinalTokens.length === 0) return committed;
-  let live = rowsFromSonioxTokens(nonFinalTokens, { provisional: true }).filter(rowHasVisibleText);
+  let live = rowsFromSonioxTokens(nonFinalTokens, { provisional: true })
+    .filter(rowHasVisibleText)
+    // The live translation of a removed "um" must not land on someone else's line.
+    .filter((row) => rowHasOriginal(row) || !isOnlyTranslatedFiller(row));
   if (live.length === 0) return committed;
   const out = committed.slice();
   // A live translation with no original belongs to an already-final original.
@@ -801,16 +852,20 @@ function withStableLiveRowIds(finalized: SonioxXRow[], rows: SonioxXRow[]): Soni
   });
 }
 
-export function rowsFromSonioxTokens(tokens: Token[], opts?: { provisional?: boolean }): SonioxXRow[] {
+export function rowsFromSonioxTokens(
+  tokens: Token[],
+  /** `counter` continues row ids from an earlier part of the same call. */
+  opts?: { provisional?: boolean; counter?: { seq: number } },
+): SonioxXRow[] {
   const rows: SonioxXRow[] = [];
   let current: SonioxXRow | null = null;
-  let seq = 0;
+  const counter = opts?.counter ?? { seq: 0 };
   const speakers = effectiveSpokenSpeakers(tokens);
   const provisional = opts?.provisional === true;
 
   const openRow = (speaker?: string): SonioxXRow => {
-    seq += 1;
-    current = emptyRow(`sx-${seq}`, speaker);
+    counter.seq += 1;
+    current = emptyRow(`sx-${counter.seq}`, speaker);
     rows.push(current);
     return current;
   };

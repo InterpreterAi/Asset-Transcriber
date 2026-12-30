@@ -10,6 +10,40 @@ function tok(partial: Partial<Token> & Pick<Token, "text"> & { source_language?:
   };
 }
 
+describe("fillers", () => {
+  const en = (text: string, extra: Partial<Token> = {}) =>
+    tok({ text, speaker: "1", language: "en", translation_status: "original", ...extra });
+  const ar = (text: string, extra: Partial<Token> = {}) =>
+    tok({ text, speaker: "1", language: "ar", translation_status: "translation", source_language: "en", ...extra } as Token);
+
+  it("removes a filler split across Soniox pieces, in both columns", () => {
+    const rows = rowsFromSonioxTokens([
+      en(" U"), en("m,"), en(" the"), en(" wound"), en(" hurts."),
+      ar(" أم"), ar("م"), ar("،"), ar(" الجرح"), ar(" يؤلم."),
+      tok({ text: "<end>" }),
+    ]);
+    expect(rows.map((row) => [row.origFinal.trim(), row.transFinal.trim()])).toEqual([["The wound hurts.", "الجرح يؤلم."]]);
+  });
+
+  it("opens no bubble for a bare um, and keeps the next real answer", () => {
+    const rows = rowsFromSonioxTokens([
+      en("Okay."), ar("حسنًا."), tok({ text: "<end>" }),
+      en(" Um.", { speaker: "2" }), ar(" أمم.", { speaker: "2" }), tok({ text: "<end>" }),
+      en(" Okay.", { speaker: "1" }), ar(" حسنًا."), tok({ text: "<end>" }),
+    ]);
+    expect(rows.map((row) => row.origFinal.trim())).toEqual(["Okay.", "Okay."]);
+  });
+
+  it("does not flash a live um or its translation", () => {
+    const done = rowsFromSonioxTokens([en("Hello there."), ar("مرحبًا.")]);
+    for (const live of [[en(" U", { is_final: false })], [en(" Um,", { is_final: false })], [ar(" أمم،", { is_final: false })]]) {
+      const shown = attachNonFinalRows(done, live);
+      expect(shown.map((row) => `${row.origFinal}${row.origPartial}`.trim())).toEqual(["Hello there."]);
+      expect(shown.map((row) => `${row.transFinal}${row.transPartial}`.trim())).toEqual(["مرحبًا."]);
+    }
+  });
+});
+
 describe("rowsFromSonioxTokens", () => {
   it("pairs original and translation tokens on one row", () => {
     const rows = rowsFromSonioxTokens([
@@ -117,8 +151,8 @@ describe("rowsFromSonioxTokens", () => {
       tok({ text: " Fern Street. First Health. Uh, 11375.", speaker: "1", language: "en", translation_status: "original" }),
     ]);
     expect(rows).toHaveLength(1);
-    expect(rows[0]?.origFinal).toContain("Uh, my friend.");
-    expect(rows[0]?.origFinal).toContain("Fern Street. First Health. Uh, 11375.");
+    expect(rows[0]?.origFinal).toContain("My friend. In العنوان");
+    expect(rows[0]?.origFinal).toContain("Fern Street. First Health. 11375.");
   });
 
   it("keeps each mixed-language translation on that bubble, opposite language included", () => {
@@ -429,7 +463,7 @@ describe("rowsFromSonioxTokens", () => {
     ]);
     expect(rows).toHaveLength(1);
     expect(rows[0]?.origFinal).toBe(
-      "she cried. Yes. Okay. Yes. Okay. Perfect. Um, just follow up with her doctor.",
+      "she cried. Yes. Okay. Yes. Okay. Perfect. Just follow up with her doctor.",
     );
     expect(rows[0]?.transFinal).toBe(" بكت. نعم. حسنًا. نعم. حسنًا. فقط تابعي مع الطبيبة.");
   });

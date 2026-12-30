@@ -72,7 +72,7 @@ import {
   sonioxXPolishKey,
   sonioxXPolishTargetLang,
 } from "./polish-bubble";
-import { langDir, attachNonFinalRows, calmSonioxXRepeatedText, rowsFromSonioxTokens, snapshotLinesFromSonioxXRows, stripeClassesForRows, type SonioxXRow } from "./rows-from-tokens";
+import { langDir, attachNonFinalRows, calmSonioxXRepeatedText, snapshotLinesFromSonioxXRows, stripeClassesForRows, type SonioxXRow } from "./rows-from-tokens";
 import {
   flushAdminSessionTranscriptDownload,
   isAdminTranscriptDownloadOwner,
@@ -654,7 +654,8 @@ export default function TrialSonioxXWorkspace() {
 
   const {
     state,
-    finalTokens,
+    finalRows,
+    endCount,
     nonFinalTokens,
     startTranscription,
     stopTranscription,
@@ -959,7 +960,6 @@ export default function TrialSonioxXWorkspace() {
 
   useSessionHeartbeat(!!user);
 
-  const finalRows = useMemo(() => rowsFromSonioxTokens(finalTokens), [finalTokens]);
   const rows = useMemo(
     () => attachNonFinalRows(finalRows, nonFinalTokens),
     [finalRows, nonFinalTokens],
@@ -986,25 +986,24 @@ export default function TrialSonioxXWorkspace() {
   const hasTranscript = displayRows.length > 0;
 
   useEffect(() => {
-    if (finalTokens.length === 0) {
+    if (finalRows.length === 0) {
       polishRequestedRef.current.clear();
       polishEndCountRef.current = 0;
       setPolishMap({});
     }
-  }, [finalTokens.length]);
+  }, [finalRows.length]);
 
   useEffect(() => {
     if (!recording || nonFinalTokens.length > 0) return;
-    const endCount = finalTokens.reduce((count, token) => count + (token.text === "<end>" ? 1 : 0), 0);
     if (endCount <= polishEndCountRef.current) return;
     polishEndCountRef.current = endCount;
 
     finalRows.forEach((row, index) => {
+      const key = sonioxXPolishKey(row, index);
+      if (polishRequestedRef.current.has(key)) return;
       const original = row.origFinal.trim();
       if (!original || row.origPartial || !shouldRequestSonioxXPolish(original)) return;
       if (sonioxXOriginalMixesLanguages(original, row.spokenLangs, languageA.code, languageB.code)) return;
-      const key = sonioxXPolishKey(row, index);
-      if (polishRequestedRef.current.has(key)) return;
       polishRequestedRef.current.add(key);
       const langs = sonioxXPolishTargetLang(row.origLang, languageA.code, languageB.code);
       const draft = `${row.transFinal}${row.transPartial}`.trim();
@@ -1034,8 +1033,8 @@ export default function TrialSonioxXWorkspace() {
         });
     });
   }, [
+    endCount,
     finalRows,
-    finalTokens,
     languageA.code,
     languageB.code,
     nonFinalTokens.length,

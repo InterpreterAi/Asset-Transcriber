@@ -52,7 +52,9 @@ export class SonioxRealtimeClient {
     if (!rtUrl) {
       throw new Error("Live session endpoint is not available.");
     }
-    const ws = new WebSocket(rtUrl);
+    // Soniox rejects a key in the start message from 15 January 2027.
+    // https://docs.soniox.com/guides/authentication/migrate-websocket-authentication
+    const ws = new WebSocket(rtUrl, ["soniox-api-key", config.apiKey]);
     this.ws = ws;
     ws.onopen = () => {
       const language_hints =
@@ -60,7 +62,6 @@ export class SonioxRealtimeClient {
           ? config.languageHints
           : undefined;
       ws.send(JSON.stringify({
-        api_key:                        config.apiKey,
         model:                          config.model ?? "stt-rt-v5",
         audio_format:                   "pcm_s16le",
         sample_rate:                    config.sampleRate ?? 16_000,

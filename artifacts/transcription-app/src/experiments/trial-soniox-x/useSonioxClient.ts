@@ -18,7 +18,9 @@ import {
   type TranslationConfig,
 } from "@soniox/speech-to-text-web";
 import type { SonioxStartContext } from "./stable-dialect-context";
-import { dropRepeatedAckFinals } from "./rows-from-tokens";
+import type { SonioxXRow } from "./rows-from-tokens";
+import { LiveTranscript } from "./live-transcript";
+import { liveConnectionIsStuck } from "./live-session-health";
 
 interface UseSonioxClientOptions {
   apiKey: string | (() => Promise<string>);
@@ -79,11 +81,19 @@ export default function useSonioxClient({
   }
 
   const [state, setState] = useState<RecorderState>("Init");
-  const [finalTokens, setFinalTokens] = useState<Token[]>([]);
+  const [finalRows, setFinalRows] = useState<SonioxXRow[]>([]);
+  const [endCount, setEndCount] = useState(0);
   const [nonFinalTokens, setNonFinalTokens] = useState<Token[]>([]);
   const [error, setError] = useState<TranscriptionError | null>(null);
-  const rawFinalRef = useRef<Token[]>([]);
-  const finalAccRef = useRef<Token[]>([]);
+  const transcriptRef = useRef(new LiveTranscript());
+  const lastFlushAtRef = useRef(0);
+  /** Any message from Soniox, words or not. It answers about once a second even in silence. */
+  const lastServerMessageAtRef = useRef(0);
+  /** Audio chunks recorded since that message. */
+  const chunksSinceMessageRef = useRef(0);
+  const stateSinceRef = useRef(0);
+  /** A new stream starts mid-sentence with no leading space. Add one per column. */
+  const needsGapRef = useRef({ original: false, translation: false });
   const nonFinalRef = useRef<Token[]>([]);
   const flushRafRef = useRef<number | null>(null);
   /** When false, ignore trailing SDK partials after Stop so the UI stays wiped. */
@@ -107,22 +117,51 @@ export default function useSonioxClient({
   const flushTokensToState = useCallback(() => {
     flushRafRef.current = null;
     if (!acceptResultsRef.current) return;
-    setFinalTokens(finalAccRef.current);
+    lastFlushAtRef.current = Date.now();
+    setFinalRows(transcriptRef.current.rows());
+    setEndCount(transcriptRef.current.endCount);
     setNonFinalTokens(nonFinalRef.current);
   }, []);
 
   const scheduleTokenFlush = useCallback(() => {
     if (!acceptResultsRef.current) return;
+    // The browser never draws a frame for a hidden tab, so waiting for one
+    // stopped the transcript until the user came back.
+    if (document.hidden) {
+      if (Date.now() - lastFlushAtRef.current < 500) return;
+      cancelTokenFlush();
+      flushTokensToState();
+      return;
+    }
     if (flushRafRef.current != null) return;
     flushRafRef.current = requestAnimationFrame(flushTokensToState);
-  }, [flushTokensToState]);
+  }, [cancelTokenFlush, flushTokensToState]);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      cancelTokenFlush();
+      flushTokensToState();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [cancelTokenFlush, flushTokensToState]);
+
+  /** Count recorded audio, so "Soniox went quiet" is not confused with "we sent nothing". */
+  const watchRecorder = useCallback((client: SonioxClient) => {
+    lastServerMessageAtRef.current = Date.now();
+    chunksSinceMessageRef.current = 0;
+    client._mediaRecorder?.addEventListener("dataavailable", (event: BlobEvent) => {
+      if (event.data.size > 0) chunksSinceMessageRef.current += 1;
+    });
+  }, []);
 
   const wipeTokens = useCallback(() => {
     cancelTokenFlush();
-    rawFinalRef.current = [];
-    finalAccRef.current = [];
+    transcriptRef.current = new LiveTranscript();
+    needsGapRef.current = { original: false, translation: false };
     nonFinalRef.current = [];
-    setFinalTokens([]);
+    setFinalRows([]);
+    setEndCount(0);
     setNonFinalTokens([]);
   }, [cancelTokenFlush]);
 
@@ -159,6 +198,7 @@ export default function useSonioxClient({
     reconnectingRef.current = true;
     setReconnecting(true);
     acceptResultsRef.current = true;
+    needsGapRef.current = { original: true, translation: true };
     nonFinalRef.current = [];
     scheduleTokenFlush();
     // Drop the key from the first Start so the next socket gets a fresh one.
@@ -168,6 +208,7 @@ export default function useSonioxClient({
     try {
       if (isActiveState(client.state)) client.cancel();
       void client.start(args).then(() => {
+        watchRecorder(client);
         reconnectingRef.current = false;
         setReconnecting(false);
         const attempt = reconnectAttemptRef.current;
@@ -194,7 +235,7 @@ export default function useSonioxClient({
       reconnectingRef.current = false;
       setReconnecting(false);
     }
-  }, [clearReconnectTimer, scheduleTokenFlush]);
+  }, [clearReconnectTimer, scheduleTokenFlush, watchRecorder]);
 
   const startTranscription = useCallback(async (startOptions?: TrialSonioxXStartOptions) => {
     const client = sonioxClient.current;
@@ -254,12 +295,15 @@ export default function useSonioxClient({
       },
 
       onStateChange: ({ newState }) => {
+        stateSinceRef.current = Date.now();
         setState(newState);
       },
 
       // When we receive some tokens back, sort them based on their status --
       // is it final or non-final token.
       onPartialResult(result) {
+        lastServerMessageAtRef.current = Date.now();
+        chunksSinceMessageRef.current = 0;
         // Stop already wiped the UI; ignore trailing finals from client.stop().
         if (!acceptResultsRef.current) return;
 
@@ -270,7 +314,15 @@ export default function useSonioxClient({
         const newFinalTokens: Token[] = [];
         const newNonFinalTokens: Token[] = [];
 
-        for (const token of result.tokens) {
+        const gapDone = { original: false, translation: false };
+        for (const received of result.tokens) {
+          let token = received;
+          const column = token.translation_status === "translation" ? "translation" : "original";
+          if (needsGapRef.current[column] && !gapDone[column] && token.text && token.text !== "<end>") {
+            gapDone[column] = true;
+            if (token.is_final) needsGapRef.current[column] = false;
+            if (!/^\s/u.test(token.text)) token = { ...token, text: ` ${token.text}` };
+          }
           if (token.is_final) {
             newFinalTokens.push(token);
           } else {
@@ -283,10 +335,7 @@ export default function useSonioxClient({
         }
 
         if (newFinalTokens.length > 0) {
-          // Filter the full raw stream. Dropping on the already-filtered list
-          // lets a later translation of a dropped "Okay." / "Hmm." leak through.
-          rawFinalRef.current = rawFinalRef.current.concat(newFinalTokens);
-          finalAccRef.current = dropRepeatedAckFinals(rawFinalRef.current);
+          transcriptRef.current.push(newFinalTokens);
         }
         nonFinalRef.current = newNonFinalTokens;
         scheduleTokenFlush();
@@ -294,7 +343,8 @@ export default function useSonioxClient({
     };
     sessionArgsRef.current = startArgs;
     await sonioxClient.current?.start(startArgs);
-  }, [clearReconnectTimer, context, languageHints, languageHintsStrict, onFinished, onStarted, reopenDroppedSocket, scheduleTokenFlush, translationConfig, wipeTokens]);
+    if (sonioxClient.current) watchRecorder(sonioxClient.current);
+  }, [clearReconnectTimer, context, languageHints, languageHintsStrict, onFinished, onStarted, reopenDroppedSocket, scheduleTokenFlush, translationConfig, watchRecorder, wipeTokens]);
 
   const stopTranscription = useCallback((opts?: { preserveTokens?: boolean; immediate?: boolean }) => {
     // Match Chuck v2: wipe the transcript as soon as Stop is pressed — not on the
@@ -340,10 +390,19 @@ export default function useSonioxClient({
       const stream = sessionArgsRef.current.stream;
       if (stream && !stream.getAudioTracks().some((track) => track.readyState === "live")) return;
 
-      if (!ws || !isActiveState(client.state)) return;
-      if (ws.readyState !== WebSocket.CLOSING && ws.readyState !== WebSocket.CLOSED) return;
-      // The call is still going. Reopen only after the socket itself has closed.
-      reopenDroppedSocket();
+      if (!isActiveState(client.state)) return;
+      const now = Date.now();
+      const socketClosed =
+        ws != null && (ws.readyState === WebSocket.CLOSING || ws.readyState === WebSocket.CLOSED);
+      // A connection can also die while it still looks open. Before this, only
+      // Stop and Start brought the call back.
+      const stuck = liveConnectionIsStuck({
+        state: client.state,
+        msInState: now - stateSinceRef.current,
+        msSinceServerMessage: now - lastServerMessageAtRef.current,
+        chunksSinceServerMessage: chunksSinceMessageRef.current,
+      });
+      if (socketClosed || stuck) reopenDroppedSocket();
     }, 2000);
     return () => {
       window.clearInterval(watch);
@@ -358,7 +417,8 @@ export default function useSonioxClient({
     stopTranscription,
     clearTokens,
     state,
-    finalTokens,
+    finalRows,
+    endCount,
     nonFinalTokens,
     error,
     reconnecting,

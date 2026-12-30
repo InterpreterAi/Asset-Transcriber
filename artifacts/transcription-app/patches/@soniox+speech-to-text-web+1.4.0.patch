@@ -11,10 +11,59 @@ index 680ca23..d9f919a 100644
       * Context string to pass to the API.
       */
 diff --git a/node_modules/@soniox/speech-to-text-web/dist/speech-to-text-web.js b/node_modules/@soniox/speech-to-text-web/dist/speech-to-text-web.js
-index 1c5a376..0da7ca2 100644
+index 1c5a376..23ad038 100644
 --- a/node_modules/@soniox/speech-to-text-web/dist/speech-to-text-web.js
 +++ b/node_modules/@soniox/speech-to-text-web/dist/speech-to-text-web.js
-@@ -153,6 +153,7 @@ const m = "wss://stt-rt.soniox.com/transcribe-websocket", d = 1e3, w = 120, u =
+@@ -81,7 +81,28 @@ const m = "wss://stt-rt.soniox.com/transcribe-websocket", d = 1e3, w = 120, u =
+       this._mediaRecorder = new MediaRecorder(
+         t,
+         e.mediaRecorderOptions ? e.mediaRecorderOptions : {}
+-      ), this._queuedMessages = [], this._mediaRecorder.addEventListener("dataavailable", this._onMediaRecorderData), this._mediaRecorder.addEventListener("error", this._onMediaRecorderError), this._mediaRecorder.addEventListener("pause", this._onMediaRecorderPause), this._mediaRecorder.addEventListener("stop", this._onMediaRecorderStop), this._mediaRecorder.start(w), this._setState("OpeningWebSocket"), this._websocket = new WebSocket(this._options.webSocketUri ?? m), this._websocket.addEventListener("open", this._onWebSocketOpen), this._websocket.addEventListener("error", this._onWebSocketError), this._websocket.addEventListener("message", this._onWebSocketMessage);
++      ), this._queuedMessages = [], this._mediaRecorder.addEventListener("dataavailable", this._onMediaRecorderData), this._mediaRecorder.addEventListener("error", this._onMediaRecorderError), this._mediaRecorder.addEventListener("pause", this._onMediaRecorderPause), this._mediaRecorder.addEventListener("stop", this._onMediaRecorderStop), this._mediaRecorder.start(w), this._setState("OpeningWebSocket"), this._openWebSocket(this._mediaRecorder);
++    });
++    // Soniox requires the key with the connection from 15 January 2027:
++    // https://docs.soniox.com/guides/authentication/migrate-websocket-authentication
++    s(this, "_openWebSocket", async (e) => {
++      const t = () => this._state === "OpeningWebSocket" && this._mediaRecorder === e;
++      let i;
++      try {
++        i = typeof this._options.apiKey == "function" ? await this._options.apiKey() : this._options.apiKey;
++      } catch (c) {
++        t() && this._onError("api_key_fetch_failed", c == null ? void 0 : c.toString());
++        return;
++      }
++      if (!t())
++        return;
++      try {
++        this._websocket = new WebSocket(this._options.webSocketUri ?? m, ["soniox-api-key", i]);
++      } catch (c) {
++        this._onError("websocket_error", c == null ? void 0 : c.toString());
++        return;
++      }
++      this._websocket.addEventListener("open", this._onWebSocketOpen), this._websocket.addEventListener("error", this._onWebSocketError), this._websocket.addEventListener("message", this._onWebSocketMessage);
+     });
+     /**
+      * Stop transcription. Stopping transcription will send stop signal to the API and wait for the final results to be received.
+@@ -134,25 +155,13 @@ const m = "wss://stt-rt.soniox.com/transcribe-websocket", d = 1e3, w = 120, u =
+       if (this._state !== "OpeningWebSocket" || this._audioOptions == null)
+         return;
+       const t = this._audioOptions;
+-      let i;
+-      if (typeof this._options.apiKey == "function")
+-        try {
+-          i = await this._options.apiKey();
+-        } catch (r) {
+-          this._onError("api_key_fetch_failed", r == null ? void 0 : r.toString());
+-          return;
+-        }
+-      else
+-        i = this._options.apiKey;
+-      if (this._state !== "OpeningWebSocket")
+-        return;
+       const c = {
+-        api_key: i,
+         model: t.model,
+         audio_format: t.audioFormat ? t.audioFormat : "auto",
          sample_rate: t.sampleRate,
          num_channels: t.numChannels,
          language_hints: t.languageHints,

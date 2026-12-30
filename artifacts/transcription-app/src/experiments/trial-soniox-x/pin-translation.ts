@@ -29,9 +29,43 @@ function phrasePattern(phrase: string): RegExp {
   return new RegExp(`(?<![\\p{L}\\p{M}])${body}(?![\\p{L}\\p{M}])`, "iu");
 }
 
+/** Same letters regardless of case, matching what the "iu" regex accepts. */
+function foldCase(s: string): string {
+  return s.toUpperCase().toLowerCase().replace(/ς/g, "σ");
+}
+
+/**
+ * The full pack has ~1,700 phrases. Building a regex for each one on every live
+ * word froze the page for up to 1.4 s. A plain text search rules out almost all
+ * of them first; the regex still makes the final decision.
+ */
+const foldedWords = new Map<string, string[]>();
+
+function wordsOf(phrase: string): string[] {
+  let words = foldedWords.get(phrase);
+  if (!words) {
+    words = foldCase(phrase).split(/\s+/).filter(Boolean);
+    foldedWords.set(phrase, words);
+  }
+  return words;
+}
+
+type Haystack = { text: string; folded: string };
+let lastHaystacks: Haystack[] = [];
+
+function haystack(text: string): Haystack {
+  const hit = lastHaystacks.find((item) => item.text === text);
+  if (hit) return hit;
+  const made = { text, folded: foldCase(normalizeSurface(text)) };
+  lastHaystacks = [made, ...lastHaystacks.slice(0, 3)];
+  return made;
+}
+
 function phraseIn(text: string, phrase: string): boolean {
   const p = phrase.trim();
   if (p.length < 2) return false;
+  const { folded } = haystack(text);
+  if (!wordsOf(p).every((word) => folded.includes(word))) return false;
   return phrasePattern(p).test(normalizeSurface(text));
 }
 
@@ -128,6 +162,19 @@ function replaceCompetingGlossaryTargets(
   return out;
 }
 
+const rankedByPack = new WeakMap<readonly GlossaryTerm[], GlossaryTerm[]>();
+
+function rankedPairs(pairs: readonly GlossaryTerm[]): GlossaryTerm[] {
+  let ranked = rankedByPack.get(pairs);
+  if (!ranked) {
+    ranked = pairs
+      .filter((p) => shouldPinSource(p.source) && p.target.trim().length >= 2)
+      .sort((a, b) => b.source.length - a.source.length);
+    rankedByPack.set(pairs, ranked);
+  }
+  return ranked;
+}
+
 export function applyExactGlossaryPins(
   original: string,
   translation: string,
@@ -135,9 +182,7 @@ export function applyExactGlossaryPins(
 ): string {
   if (!translation.trim() || !original.trim() || pairs.length === 0) return translation;
 
-  const ranked = [...pairs]
-    .filter((p) => shouldPinSource(p.source) && p.target.trim().length >= 2)
-    .sort((a, b) => b.source.length - a.source.length);
+  const ranked = rankedPairs(pairs);
 
   let out = translation;
   for (const { source, target } of ranked) {

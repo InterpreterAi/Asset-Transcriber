@@ -8444,7 +8444,9 @@ export function useTranscription(isAdmin = false, options?: UseTranscriptionOpti
     if (!rtUrl) {
       throw new Error("Live session endpoint is not available. Please stop and start again.");
     }
-    const ws = new WebSocket(rtUrl);
+    // Soniox rejects a key in the start message from 15 January 2027.
+    // https://docs.soniox.com/guides/authentication/migrate-websocket-authentication
+    const ws = new WebSocket(rtUrl, ["soniox-api-key", apiKey]);
 
     ws.onopen = () => {
       const pair = langPairRef.current;
@@ -8452,7 +8454,6 @@ export function useTranscription(isAdmin = false, options?: UseTranscriptionOpti
       const interpreterCtx = buildSonioxInterpreterContext(pair);
       const tuning = sonioxRealtimeSessionTuning(pair);
       ws.send(JSON.stringify({
-        api_key:                        apiKey,
         model:                          "stt-rt-v5",
         audio_format:                   "pcm_s16le",
         sample_rate:                    TARGET_RATE,
