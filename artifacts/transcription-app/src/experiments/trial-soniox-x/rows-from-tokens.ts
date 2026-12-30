@@ -33,6 +33,8 @@ export type SonioxXRow = {
   origPartial: string;
   transFinal: string;
   transPartial: string;
+  /** When the first word of this row starts. */
+  firstOrigMs?: number;
   lastOrigMs?: number;
 };
 
@@ -903,16 +905,54 @@ function joinText(before: string, after: string): string {
   return before && after && !/\s$/u.test(before) && !/^\s/u.test(after) ? ` ${after}` : after;
 }
 
+/** Words people say while someone else talks. "No" is never one of them: it is an answer. */
+const NOD_WORDS = new Set([
+  "yes", "yeah", "yep", "yup", "ok", "okay", "okey", "mhm", "mm", "hmm", "hm", "aha", "uh", "huh", "oh", "ah",
+  "نعم", "اجل", "ايوه", "ايوة", "ايوا", "اوكي", "اوك", "تمام", "طيب", "حسنا", "مم", "ممم", "هم", "اه", "اها",
+]);
+
+function isNod(text: string): boolean {
+  const words = phraseWords(text).map((word) => unitKey(word).replace(/[أإآ]/gu, "ا"));
+  return words.length > 0 && words.length <= 4 && words.every((word) => NOD_WORDS.has(word));
+}
+
+/**
+ * A nod during someone's story stays in that bubble. After a question, or in the other
+ * language, it can be the answer, so it keeps a bubble of its own. Judged by finished
+ * words: the next live words are held on this row until their speaker is known.
+ */
+function isNodDuring(base: SonioxXRow, row: SonioxXRow): boolean {
+  const said = rowOrigText(base);
+  if (!isNod(row.origFinal || row.origPartial)) return false;
+  if (phraseWords(said).length < 3 || isNod(said) || /[?؟]["”’)]*\s*$/u.test(said)) return false;
+  return sameLanguage(base, row) && !pausedBetween(base, row);
+}
+
+function sameLanguage(a: SonioxXRow, b: SonioxXRow): boolean {
+  return langBase(a.turnLang ?? a.origLang) === langBase(b.turnLang ?? b.origLang);
+}
+
+function pausedBetween(a: SonioxXRow, b: SonioxXRow): boolean {
+  return a.lastOrigMs != null && b.firstOrigMs != null && b.firstOrigMs - a.lastOrigMs >= SAME_SPEAKER_PAUSE_MS;
+}
+
 /**
  * One bubble on the page for one person who keeps talking. Each part keeps its own
- * finished translation, so new words never undo the better text above them.
+ * finished translation, so new words never undo the better text above them. A short
+ * "yes" from someone else in the middle does not cut the story in two.
  */
 export function joinContinuedRows(rows: readonly SonioxXRow[]): SonioxXRow[] {
   const out: SonioxXRow[] = [];
   let lastId: string | undefined;
+  let afterNod = false;
   for (const row of rows) {
     const base = out[out.length - 1];
-    if (!base || !row.continues || row.continues !== lastId) {
+    const carriesOn = Boolean(row.continues) && row.continues === lastId;
+    const nod = Boolean(base) && !carriesOn && isNodDuring(base!, row);
+    const resumes =
+      Boolean(base) && afterNod && (!row.speaker || row.speaker === base!.speaker) && sameLanguage(base!, row) && !pausedBetween(base!, row);
+    afterNod = nod;
+    if (!base || !(carriesOn || nod || resumes)) {
       out.push(row);
     } else {
       const orig = rowOrigText(base);
@@ -1103,7 +1143,10 @@ export function rowsFromSonioxTokens(
       if (!current.origLang && token.language && (lang || !/\p{L}/u.test(token.text))) {
         current.origLang = token.language;
       }
-      if (typeof ms === "number") current.lastOrigMs = ms;
+      if (typeof ms === "number") {
+        current.firstOrigMs ??= token.start_ms ?? ms;
+        current.lastOrigMs = ms;
+      }
       const next = appendToken(
         { final: current.origFinal, partial: current.origPartial },
         token,

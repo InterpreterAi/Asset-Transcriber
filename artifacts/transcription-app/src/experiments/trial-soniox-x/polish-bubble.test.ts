@@ -87,8 +87,39 @@ describe("closing a bubble", () => {
     };
     expect(page("1", true)).toEqual([`I have pain in my chest.${word}`]);
     expect(page("1", false)).toEqual([`I have pain in my chest.${word}`]);
-    // Someone else answering is a real answer. It is kept, in its own bubble.
-    expect(page("2", false)).toEqual(["I have pain in my chest.", word.trim()]);
+    // Someone else nodding along does not cut the story. Answers to a question are tested below.
+    expect(page("2", false)).toEqual([`I have pain in my chest.${word}`]);
+  });
+
+  describe("a short yes during someone's story", () => {
+    const line = (text: string, speaker: string, ms: number, lang = "ar") => [{ ...said(text, ms, { lang }), speaker } as Token, END];
+    const page = (tokens: Token[], live: Token[] = []) => {
+      const t = new LiveTranscript();
+      t.push(tokens);
+      return joinContinuedRows(attachNonFinalRows(t.rows(), live)).map((r) => `${r.origFinal}${r.origPartial}`.trim());
+    };
+    const story = line(" وقال لي الدكتور ما في داعي.", "1", 3000);
+    const yes = line(" نعم.", "2", 4500);
+    const goesOn = line(" لأن بس ما عملت أي جهد.", "1", 7000);
+
+    it("stays in the bubble, and the story goes on there", () => {
+      expect(page([...story, ...yes])).toEqual(["وقال لي الدكتور ما في داعي. نعم."]);
+      const live = { ...said(" لأن بس", 6000, { final: false, lang: "ar" }), speaker: "1" } as Token;
+      expect(page([...story, ...yes], [live])).toEqual(["وقال لي الدكتور ما في داعي. نعم. لأن بس"]);
+      expect(page([...story, ...yes, ...goesOn])).toEqual(["وقال لي الدكتور ما في داعي. نعم. لأن بس ما عملت أي جهد."]);
+    });
+
+    it("keeps real answers in their own bubble", () => {
+      expect(page([...line(" هل عندك ألم في الصدر؟", "1", 3000), ...yes])).toHaveLength(2);
+      expect(page([...line(" You still take the medicine.", "1", 3000, "en"), ...yes])).toHaveLength(2);
+      expect(page([...story, ...line(" لا.", "2", 4500)])).toHaveLength(2);
+      expect(page([...story, ...line(" نعم عندي ألم شديد.", "2", 4500)])).toHaveLength(2);
+      expect(page([...story, ...line(" نعم.", "2", 20_000)])).toHaveLength(2);
+    });
+
+    it("gives the next person a new bubble after the yes", () => {
+      expect(page([...story, ...yes, ...line(" متى كان هذا بالضبط؟", "3", 7000)])).toHaveLength(2);
+    });
   });
 
   it("sends only glossary terms that were really said", () => {

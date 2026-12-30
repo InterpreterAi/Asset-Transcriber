@@ -101,6 +101,8 @@ describe("exact glossary pins", () => {
     expect(said("عندي إمساك شديد وضيق بالتنفس")).toEqual([]);
     expect(said("هذا نفس الكريم")).toEqual([]);
     expect(said("ماذا عن المريء؟")).toEqual(["Esophagus"]);
+    expect(said("I will send you for a different kind of test.")).toEqual([]);
+    expect(said("Any hearing loss, or meningitis?")).toEqual([]);
     expect(said("Are you constipated?")).toEqual(["مصاب بالإمساك"]);
     expect(said("عندي إمساك شديد", [{ term: "إمساك", translation: "constipation", sourceLanguage: "ar", targetLanguage: "en" }])).toEqual(["constipation"]);
   });
