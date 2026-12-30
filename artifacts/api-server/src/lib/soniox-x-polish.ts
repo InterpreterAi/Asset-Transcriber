@@ -63,7 +63,8 @@ export async function polishSonioxXTranslation(input: {
           `Translate the spoken ${sourceName} into clear, natural ${targetName} that an interpreter can read aloud. ` +
           "Keep the full meaning. Do not add facts, names, doses, or explanations. Do not omit a spoken detail. " +
           "Prefer clear standard wording over a word-for-word copy. " +
-          "If a glossary pair is listed and that source phrase is in the original, use the glossary wording exactly. " +
+          "If a glossary pair is listed and fits what the speaker means here, use that term, changing only its grammar (gender, number, ending) to fit the sentence. " +
+          "If the listed term means something else in this sentence, ignore it. " +
           "Return JSON only: {\"translation\":\"...\"}.",
       },
       {

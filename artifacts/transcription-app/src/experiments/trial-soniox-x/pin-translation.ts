@@ -93,26 +93,8 @@ function originalIsOnlyPhrase(original: string, source: string): boolean {
   return o.length >= 2 && o === s;
 }
 
-function originalEndsWithPhrase(original: string, source: string): boolean {
-  const o = lettersOnly(original);
-  const s = lettersOnly(source);
-  if (!s || o.length < s.length) return false;
-  return o === s || o.endsWith(` ${s}`) || o.endsWith(` a ${s}`) || o.endsWith(` an ${s}`) || o.endsWith(` the ${s}`);
-}
-
 function stripSourceKeepPunct(text: string, source: string, target: string): string {
   return text.replace(phrasePattern(source), target);
-}
-
-function translationHasPreferred(text: string, preferred: string): boolean {
-  return phraseIn(text, preferred) || text.normalize("NFC").includes(preferred.normalize("NFC"));
-}
-
-function replaceTrailingGuess(translation: string, preferred: string): string {
-  const punct = translation.match(/[\s.!?،؛]+$/u)?.[0] ?? "";
-  const body = translation.slice(0, translation.length - punct.length);
-  const next = body.replace(/[^\s]+(?:\s+[^\s]+){0,1}$/u, preferred.trim());
-  return `${next}${punct}`;
 }
 
 function shouldPinSource(source: string): boolean {
@@ -132,46 +114,6 @@ function dedupeAdjacentPreferred(text: string, preferred: string): string {
   return text.replace(new RegExp(`(${esc})(\\s+${esc})+`, "gu"), "$1");
 }
 
-/**
- * When the original clearly said glossary source A→preferred, but Soniox put a
- * *different* glossary target B in the translation (and B's source was never
- * spoken), swap B → preferred.
- *
- * Fixes: المريء in Original + "appendix" in Translation → "Esophagus".
- */
-function replaceCompetingGlossaryTargets(
-  translation: string,
-  preferred: string,
-  original: string,
-  pairs: readonly GlossaryTerm[],
-): string {
-  const pref = preferred.trim();
-  if (pref.length < 2 || translationHasPreferred(translation, pref)) return translation;
-
-  const competitors = pairs
-    .map((p) => p.target.trim())
-    .filter((t) => {
-      if (t.length < 4) return false;
-      if (t.toLowerCase() === pref.toLowerCase()) return false;
-      if (!phraseIn(translation, t)) return false;
-      // Keep B only if its own source was also spoken (both terms said).
-      const sourcesForTarget = pairs.filter((p) => p.target.trim().toLowerCase() === t.toLowerCase());
-      return sourcesForTarget.every((p) => !phraseIn(original, p.source));
-    })
-    .sort((a, b) => b.length - a.length);
-
-  let out = translation;
-  const seenWrong = new Set<string>();
-  for (const wrong of competitors) {
-    const key = wrong.toLowerCase();
-    if (seenWrong.has(key)) continue;
-    seenWrong.add(key);
-    if (translationHasPreferred(out, pref)) break;
-    out = out.replace(phrasePattern(wrong), pref);
-  }
-  return out;
-}
-
 const rankedByPack = new WeakMap<readonly GlossaryTerm[], GlossaryTerm[]>();
 
 function rankedPairs(pairs: readonly GlossaryTerm[]): GlossaryTerm[] {
@@ -185,6 +127,12 @@ function rankedPairs(pairs: readonly GlossaryTerm[]): GlossaryTerm[] {
   return ranked;
 }
 
+/**
+ * Only two safe cases: the source word was left untranslated, or the whole line is
+ * that one term. This used to guess more: when the exact term was missing it
+ * replaced another glossary word or the last words of the line. A term is often
+ * there in another form (مصابًا بالإمساك), so "chest pain" lost its chest.
+ */
 export function applyExactGlossaryPins(
   original: string,
   translation: string,
@@ -203,14 +151,6 @@ export function applyExactGlossaryPins(
 
     if (originalIsOnlyPhrase(original, source)) {
       return target;
-    }
-
-    if (!translationHasPreferred(out, target) && originalEndsWithPhrase(original, source)) {
-      out = replaceTrailingGuess(out, target);
-    }
-
-    if (!translationHasPreferred(out, target)) {
-      out = replaceCompetingGlossaryTargets(out, target, original, ranked);
     }
   }
 

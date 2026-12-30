@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { displayPinPairs } from "./interpreter-glossary";
 import { applyExactGlossaryPins } from "./pin-translation";
+import { glossaryForPolishLine } from "./polish-bubble";
 
 const SONO = { source: "Sonogram", target: "تصوير بالموجات فوق الصوتية" };
 const WBV = { source: "WBV", target: "مؤشر كريات الدم البيضاء" };
@@ -79,20 +81,28 @@ describe("exact glossary pins", () => {
     expect(out).not.toMatch(/Sonogram/i);
   });
 
-  it("fixes Soniox swapping esophagus for appendix when Original said المريء", () => {
-    const pairs = [
-      { source: "المريء", target: "Esophagus" },
-      { source: "Esophagus", target: "المريء" },
-      { source: "الزائدة الدودية", target: "Appendix" },
-      { source: "Appendix", target: "الزائدة الدودية" },
+  it("never replaces another word in the line with the glossary term", () => {
+    const pairs = displayPinPairs("en", "ar", []);
+    const lines: [string, string][] = [
+      ["Do you still get chest pain, and does that just happen when you're constipated, or other times?", "هل لا يزال يصيبك ألم في الصدر، وهل يحدث ذلك فقط عندما تكون مصابًا بالإمساك، أم في أوقات أخرى؟"],
+      ["Does that happen when you're walking, or just when you're constipated?", "هل يحدث ذلك عندما تمشي، أم فقط عندما تكون مصابًا بالإمساك؟"],
+      ["When you took it, did it lower your blood pressure?", "عندما تناولته، هل خفض ضغط دمك؟"],
+      ["يعني يكون ارتفاع مع دقات القلب، لما أقعد يطلع كله نورمال.", "There's an increase with my heart rate, and when I sit it all goes back to normal."],
+      ["لما يكون عندي إمساك شديد والمعدة بطيئة", "When I have severe constipation and my stomach is slow"],
     ];
-    const out = applyExactGlossaryPins(
-      "وماذا عن المريء؟ أي الأخبار؟",
-      "And what about the appendix?",
-      pairs,
-    );
-    expect(out).toMatch(/esophagus/i);
-    expect(out).not.toMatch(/appendix/i);
+    for (const [original, translation] of lines) {
+      expect(applyExactGlossaryPins(original, translation, pairs)).toBe(translation);
+    }
+  });
+
+  it("does not offer an Arabic word's wrong meaning, but keeps the user's own terms", () => {
+    const said = (line: string, own: { term: string; translation: string; sourceLanguage: string; targetLanguage: string }[] = []) =>
+      glossaryForPolishLine(line, displayPinPairs("en", "ar", own)).map((p) => p.target);
+    expect(said("عندي إمساك شديد وضيق بالتنفس")).toEqual([]);
+    expect(said("هذا نفس الكريم")).toEqual([]);
+    expect(said("ماذا عن المريء؟")).toEqual(["Esophagus"]);
+    expect(said("Are you constipated?")).toEqual(["مصاب بالإمساك"]);
+    expect(said("عندي إمساك شديد", [{ term: "إمساك", translation: "constipation", sourceLanguage: "ar", targetLanguage: "en" }])).toEqual(["constipation"]);
   });
 
   it("does not steal appendix when the original also said الزائدة الدودية", () => {

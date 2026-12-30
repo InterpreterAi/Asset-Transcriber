@@ -428,6 +428,26 @@ export function packTermsForPair(
   return { translationTerms, recognitionPins, glossaryLines };
 }
 
+/**
+ * Arabic words with an everyday or medical meaning other than the one in the pack:
+ * إمساك is constipation (not "Grip"), نفس is usually "same" (not "Breath").
+ * Skipped from Arabic only; the English word still gives its Arabic term.
+ */
+const MISLEADING_FROM_ARABIC = new Set([
+  "إمساك", "ارتفاع", "نفس", "ضيق", "دوري", "انسداد", "نوبة", "شهادة", "إطار", "مسار", "طرف", "قناة",
+  "راحة", "عملية", "توليد", "تصريف", "إجهاد", "القبول", "تسوية", "كتلة",
+]);
+const MISLEADING_PAIRS = new Set(["السل=BCG", "الصدر=Thorax"]);
+
+function misleadsFromArabic(term: GlossaryTerm): boolean {
+  const source = term.source.trim();
+  if (!/[\u0600-\u06FF]/u.test(source)) return false;
+  const target = term.target.trim();
+  // Index forms such as "Vaccinate, to" and "to Congested be" are not wording to show.
+  if (/,|\(|^to .+ be$/iu.test(target)) return true;
+  return MISLEADING_FROM_ARABIC.has(source) || MISLEADING_PAIRS.has(`${source}=${target}`);
+}
+
 /** Full list for client-side exact pins — not limited by Soniox 10k. User glossary first. */
 export function displayPinPairs(
   langA: string,
@@ -440,7 +460,7 @@ export function displayPinPairs(
   }>,
 ): GlossaryTerm[] {
   const user = userGlossaryToTerms(userEntries, langA, langB);
-  const pack = packTermsForPair(langA, langB).translationTerms;
+  const pack = packTermsForPair(langA, langB).translationTerms.filter((t) => !misleadsFromArabic(t));
   const locks = meaningLockPinPairs(langA, langB);
   const out: GlossaryTerm[] = [];
   const seen = new Set<string>();
