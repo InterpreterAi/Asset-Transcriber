@@ -27,7 +27,7 @@ function pieces(text: string): string[] {
   return ` ${text}`.split(/(?= )/).flatMap((w) => (w.length > 6 ? [w.slice(0, 4), w.slice(4)] : [w]));
 }
 
-function call(turns: number, seed: number): Token[] {
+function call(turns: number, seed: number, oneSpeakerId = false): Token[] {
   const random = seeded(seed);
   const out: Token[] = [];
   let ms = 0;
@@ -63,10 +63,11 @@ function call(turns: number, seed: number): Token[] {
     }
     out.push({ text: "<end>", confidence: 1, is_final: true });
   }
-  return out;
+  return oneSpeakerId ? out.map((token) => (token.speaker ? { ...token, speaker: "1" } : token)) : out;
 }
 
-describe("LiveTranscript", () => {
+// These replay whole calls many times over, so they need more than the default 5 s.
+describe("LiveTranscript", { timeout: 30_000 }, () => {
   it.each([1, 2, 3, 4, 5, 6, 7, 8])("shows exactly what a full rebuild shows (call %i)", (seed) => {
     const tokens = call(600, seed);
     const live = new LiveTranscript();
@@ -77,6 +78,17 @@ describe("LiveTranscript", () => {
     const full = rowsFromSonioxTokens(dropRepeatedAckFinals(tokens));
     expect(live.rows()).toEqual(full);
     expect(live.endCount).toBe(600);
+  });
+
+  it.each([21, 22, 23, 24, 25, 26, 27, 28, 29, 30])("matches a full rebuild when both people share one speaker id (call %i)", (seed) => {
+    const tokens = call(600, seed, true);
+    const live = new LiveTranscript();
+    for (let i = 0; i < tokens.length; i += 37) {
+      live.push(tokens.slice(i, i + 37));
+      live.rows();
+    }
+    expect(live.rows()).toEqual(rowsFromSonioxTokens(dropRepeatedAckFinals(tokens)));
+    expect((live as unknown as { recent: Token[] }).recent.length).toBeLessThan(3000);
   });
 
   it("keeps earlier row ids unique and unchanged as the call grows", () => {

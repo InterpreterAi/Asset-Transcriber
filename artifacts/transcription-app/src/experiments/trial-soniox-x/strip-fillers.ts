@@ -7,7 +7,8 @@
  *
  * Kept on purpose, because they carry meaning:
  * - "uh-huh" / "mhm" / "mm-hmm" (yes), "uh-uh" (no), "uh-oh"
- * - "oh", "ouch", "ah" on its own, and Arabic "آه" (yes in Egyptian, or pain)
+ * - "oh", "ouch", "ah" on its own, and Arabic "آه" at the start of a sentence
+ *   (yes in Egyptian, or pain). Mid-sentence "، آه،" is only a hesitation.
  * - "mm" (millimetres) and Arabic "أم" (or / mother)
  * - "um" in Portuguese (a / one) and German (around)
  */
@@ -36,6 +37,7 @@ const ANY_LANGUAGE = [
   "ه+م{3,}",
   String.raw`همم(?=\s*(?:[،,.…؟?!]|$))`,
   String.raw`음(?=\s*[,.…])`,
+  String.raw`(?<=[\p{L}\p{N}][،,]?\s+)آه(?=\s*[،,])`,
 ];
 
 /** Written without spaces around them. */

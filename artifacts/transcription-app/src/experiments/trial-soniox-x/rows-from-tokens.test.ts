@@ -44,6 +44,52 @@ describe("fillers", () => {
   });
 });
 
+describe("one speaker id for two people", () => {
+  const say = (lang: string, text: string, translation?: string): Token[] => {
+    const other = lang === "en" ? "ar" : "en";
+    return [
+      ...text.split(/(?= )/).map((piece) => tok({ text: piece, speaker: "1", language: lang, translation_status: "original" })),
+      ...(translation ? [tok({ text: translation, speaker: "1", language: other, source_language: lang, translation_status: "translation" })] : []),
+    ];
+  };
+  const end = tok({ text: "<end>" });
+  const shown = (tokens: Token[]) => rowsFromSonioxTokens(tokens).map((row) => [row.origFinal.trim(), row.transFinal.trim()]);
+
+  it("splits English and Arabic turns, each with its own translation", () => {
+    expect(shown([
+      ...say("en", " Okay.", " حسنًا."), end,
+      ...say("ar", " صباح النور، تفضلي.", " Good morning, go ahead."), end,
+      ...say("en", " Okay. First of all, I'm asking how the family's doing.", " حسنًا. أولًا، أسأل عن حال العائلة."), end,
+      ...say("ar", " الحمد لله، عائلتي بخير. شكرا لسؤاله.", " Praise be to God, my family is well."), end,
+      ...say("en", " Okay. That's good.", " حسنًا. هذا جيد."), end,
+    ])).toEqual([
+      ["Okay.", "حسنًا."],
+      ["صباح النور، تفضلي.", "Good morning, go ahead."],
+      ["Okay. First of all, I'm asking how the family's doing.", "حسنًا. أولًا، أسأل عن حال العائلة."],
+      ["الحمد لله، عائلتي بخير. شكرا لسؤاله.", "Praise be to God, my family is well."],
+      ["Okay. That's good.", "حسنًا. هذا جيد."],
+    ]);
+  });
+
+  it("does not chop a sentence that borrows a few words", () => {
+    expect(shown([
+      ...say("ar", " عندي"), ...say("en", " blood pressure"), ...say("ar", " عالي من زمان."), end,
+      ...say("en", " Medicaid"), ...say("ar", " بتاعي وقف الشهر ده."), end,
+    ])).toHaveLength(1);
+  });
+
+  it("keeps an um and its translation off the other person's older line", () => {
+    expect(shown([
+      ...say("en", " How is your family doing today?", " كيف حال عائلتك اليوم؟"), end,
+      ...say("ar", " الحمد لله، عائلتي بخير.", " Thank God, my family is well."), end,
+      ...say("en", " Um.", " أمم."), end,
+    ])).toEqual([
+      ["How is your family doing today?", "كيف حال عائلتك اليوم؟"],
+      ["الحمد لله، عائلتي بخير.", "Thank God, my family is well."],
+    ]);
+  });
+});
+
 describe("rowsFromSonioxTokens", () => {
   it("pairs original and translation tokens on one row", () => {
     const rows = rowsFromSonioxTokens([
@@ -128,19 +174,19 @@ describe("rowsFromSonioxTokens", () => {
     expect(longPause[1]?.origFinal).toBe("Next clip");
   });
 
-  it("keeps the same speaker in one bubble when they mix Arabic and English", () => {
+  it("opens a new bubble when the same speaker id switches from Arabic to English", () => {
     const rows = rowsFromSonioxTokens([
       tok({ text: "لازم زوجي لسه هنا. ", speaker: "1", language: "ar", translation_status: "original" }),
       tok({ text: "My husband still has to be here. ", speaker: "1", language: "en", translation_status: "translation" }),
       tok({ text: "So can you send it to us?", speaker: "1", language: "en", translation_status: "original" }),
       tok({ text: "فهل يمكنكِ إرسالها لنا؟", speaker: "1", language: "ar", translation_status: "translation" }),
     ]);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]?.origFinal).toBe("لازم زوجي لسه هنا. So can you send it to us?");
-    expect(rows[0]?.transFinal).toBe("My husband still has to be here. فهل يمكنكِ إرسالها لنا؟");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ origFinal: "لازم زوجي لسه هنا. ", origLang: "ar", transFinal: "My husband still has to be here. " });
+    expect(rows[1]).toMatchObject({ origFinal: "So can you send it to us?", origLang: "en", transFinal: "فهل يمكنكِ إرسالها لنا؟" });
   });
 
-  it("keeps a mixed English and Arabic turn from the same speaker in one bubble", () => {
+  it("splits a long mixed turn by language, without a bubble for an uh or a single word", () => {
     const rows = rowsFromSonioxTokens([
       tok({ text: "Uh, my friend. In, uh, ", speaker: "1", language: "en", translation_status: "original" }),
       tok({ text: "العنوان", speaker: "1", language: "ar", translation_status: "original" }),
@@ -150,12 +196,14 @@ describe("rowsFromSonioxTokens", () => {
       tok({ text: " ll 280", speaker: "1", language: "en", translation_status: "original" }),
       tok({ text: " Fern Street. First Health. Uh, 11375.", speaker: "1", language: "en", translation_status: "original" }),
     ]);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]?.origFinal).toContain("My friend. In العنوان");
-    expect(rows[0]?.origFinal).toContain("Fern Street. First Health. 11375.");
+    expect(rows.map((row) => row.origFinal.trim())).toEqual([
+      "My friend. In",
+      "العنوان معلش، يا ابني. العنوان",
+      "ll 280 Fern Street. First Health. 11375.",
+    ]);
   });
 
-  it("keeps each mixed-language translation on that bubble, opposite language included", () => {
+  it("puts each translation on the bubble of its own language", () => {
     const rows = rowsFromSonioxTokens([
       tok({ text: "How much was there?", speaker: "1", language: "en", translation_status: "original" }),
       tok({ text: "كم كان المبلغ؟", speaker: "1", language: "ar", translation_status: "translation", source_language: "en" }),
@@ -165,10 +213,11 @@ describe("rowsFromSonioxTokens", () => {
       tok({ text: "She gave me cash.", speaker: "2", language: "en", translation_status: "original" }),
       tok({ text: "أعطتني نقدًا.", speaker: "2", language: "ar", translation_status: "translation", source_language: "en" }),
     ]);
-    expect(rows).toHaveLength(2);
-    expect(rows[0]?.transFinal).toBe("كم كان المبلغ؟");
-    expect(rows[1]?.origFinal).toBe("عشرة آلاف. She gave me cash.");
-    expect(rows[1]?.transFinal).toBe("Ten thousand. أعطتني نقدًا.");
+    expect(rows.map((row) => [row.origFinal.trim(), row.transFinal.trim()])).toEqual([
+      ["How much was there?", "كم كان المبلغ؟"],
+      ["عشرة آلاف.", "Ten thousand."],
+      ["She gave me cash.", "أعطتني نقدًا."],
+    ]);
 
     const reverse = rowsFromSonioxTokens([
       tok({ text: "لازم أروح.", speaker: "2", language: "ar", translation_status: "original" }),
@@ -179,21 +228,23 @@ describe("rowsFromSonioxTokens", () => {
       tok({ text: "حسنًا، انتظر. ", speaker: "1", language: "ar", translation_status: "translation", source_language: "en" }),
       tok({ text: "The address is here.", speaker: "1", language: "en", translation_status: "translation", source_language: "ar" }),
     ]);
-    expect(reverse[0]?.transFinal).toBe("I have to go.");
-    expect(reverse[1]?.origFinal).toBe("Okay, wait. العنوان هنا.");
-    expect(reverse[1]?.transFinal).toBe("حسنًا، انتظر. The address is here.");
+    expect(reverse.map((row) => [row.origFinal.trim(), row.transFinal.trim()])).toEqual([
+      ["لازم أروح.", "I have to go."],
+      ["Okay, wait.", "حسنًا، انتظر."],
+      ["العنوان هنا.", "The address is here."],
+    ]);
   });
 
-  it("puts a late translation on the same speaker's mixed bubble", () => {
+  it("puts a late translation on its own original, not on the newer row", () => {
     const rows = rowsFromSonioxTokens([
       tok({ text: "What bills were you given?", speaker: "1", language: "en", translation_status: "original" }),
       tok({ text: " آه، عطتنيها 100.", speaker: "1", language: "ar", translation_status: "original" }),
       tok({ text: "أي أوراق نقدية أُعطيتِ؟", speaker: "1", language: "ar", translation_status: "translation" }),
       tok({ text: "Oh, she gave it to me in 100s.", speaker: "1", language: "en", translation_status: "translation" }),
     ]);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]?.origFinal).toBe("What bills were you given? آه، عطتنيها 100.");
-    expect(rows[0]?.transFinal).toBe("أي أوراق نقدية أُعطيتِ؟Oh, she gave it to me in 100s.");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ origLang: "en", transFinal: "أي أوراق نقدية أُعطيتِ؟" });
+    expect(rows[1]).toMatchObject({ origLang: "ar", transFinal: "Oh, she gave it to me in 100s." });
   });
 
   it("keeps a digit row's translation on that row, not the previous sentence", () => {
@@ -231,7 +282,7 @@ describe("rowsFromSonioxTokens", () => {
     expect(rows[0]?.origFinal).toBe("عطتني 100، 100.");
   });
 
-  it("keeps Okay from the same speaker in that speaker's bubble", () => {
+  it("gives Okay between Arabic turns its own bubble, each with its own translation", () => {
     const rows = rowsFromSonioxTokens([
       tok({ text: "أنا هترجم كل حاجة. ", speaker: "1", language: "ar", translation_status: "original" }),
       tok({ text: "I will translate everything. ", speaker: "1", language: "en", translation_status: "translation" }),
@@ -242,9 +293,11 @@ describe("rowsFromSonioxTokens", () => {
       tok({ text: "بس أنتم اتكلموا عادي.", speaker: "1", language: "ar", translation_status: "original" }),
       tok({ text: "But you guys speak normally.", speaker: "1", language: "en", translation_status: "translation" }),
     ]);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]?.origFinal).toBe("أنا هترجم كل حاجة. Okay.بس أنتم اتكلموا عادي.");
-    expect(rows[0]?.transFinal).toBe("I will translate everything. حسنًا.But you guys speak normally.");
+    expect(rows.map((row) => [row.origFinal.trim(), row.transFinal.trim()])).toEqual([
+      ["أنا هترجم كل حاجة.", "I will translate everything."],
+      ["Okay.", "حسنًا."],
+      ["بس أنتم اتكلموا عادي.", "But you guys speak normally."],
+    ]);
   });
 
   it("keeps a short Okay from the other speaker on that speaker", () => {
@@ -663,22 +716,20 @@ describe("attachNonFinalRows", () => {
     expect(live[0]).not.toBe(finalized[0]);
   });
 
-  it("keeps live words from the same speaker on that speaker's bubble when the language changes", () => {
+  it("opens a live bubble when the live words switch to the other language", () => {
     const finalized = rowsFromSonioxTokens([
       tok({ text: "How much was there?", speaker: "1", language: "en", translation_status: "original" }),
     ]);
     const live = attachNonFinalRows(finalized, [
       tok({ text: "عشرة آلاف", speaker: "1", language: "ar", translation_status: "original", is_final: false }),
     ]);
-    expect(live).toHaveLength(1);
-    expect(live[0]?.origFinal).toBe("How much was there?");
-    expect(live[0]?.origPartial).toBe("عشرة آلاف");
-    expect(live[0]?.id).toBe("sx-1");
+    expect(live).toHaveLength(2);
+    expect(live[0]?.origPartial).toBe("");
+    expect(live[1]).toMatchObject({ id: "live-1", origPartial: "عشرة آلاف" });
     const grown = attachNonFinalRows(finalized, [
       tok({ text: "عشرة آلاف جنيه", speaker: "1", language: "ar", translation_status: "original", is_final: false }),
     ]);
-    expect(grown[0]?.id).toBe("sx-1");
-    expect(grown[0]?.origPartial).toBe("عشرة آلاف جنيه");
+    expect(grown[1]).toMatchObject({ id: "live-1", origPartial: "عشرة آلاف جنيه" });
   });
 
   it("keeps a live word on the current line when Soniox briefly retags the speaker", () => {
@@ -733,13 +784,14 @@ describe("attachNonFinalRows", () => {
       tok({ text: "كم؟", speaker: "1", language: "ar", translation_status: "translation", is_final: false }),
       tok({ text: " آلاف", speaker: "1", language: "ar", translation_status: "original", is_final: false }),
     ]);
-    expect(live).toHaveLength(1);
-    expect(live[0]).toMatchObject({ origFinal: "How much? عشرة", origPartial: " آلاف", transPartial: "كم؟" });
+    expect(live).toHaveLength(2);
+    expect(live[0]).toMatchObject({ origFinal: "How much?", transPartial: "كم؟" });
+    expect(live[1]).toMatchObject({ origFinal: " عشرة", origPartial: " آلاف" });
   });
 });
 
 describe("stripeClassesForRows", () => {
-  it("keeps one speaker's mixed-language turn on one bubble and one stripe", () => {
+  it("gives each language its own stripe when Soniox keeps one speaker id", () => {
     const rows = rowsFromSonioxTokens([
       tok({ text: "Hello", speaker: "1", language: "en", translation_status: "original" }),
       tok({ text: "Hola", speaker: "1", language: "es", translation_status: "translation" }),
@@ -747,10 +799,9 @@ describe("stripeClassesForRows", () => {
       tok({ text: "Buenos días", speaker: "1", language: "es", translation_status: "original" }),
       tok({ text: "Good morning", speaker: "1", language: "en", translation_status: "translation" }),
     ]);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]?.origFinal).toBe("HelloBuenos días");
+    expect(rows.map((row) => row.origLang)).toEqual(["en", "es"]);
     const stripes = stripeClassesForRows(rows);
-    expect(stripes).toHaveLength(1);
+    expect(stripes[0]).not.toBe(stripes[1]);
     expect(stripeSlotKey("1", "en")).toBe("1:en");
     expect(stripeSlotKey("1", "es")).toBe("1:es");
   });

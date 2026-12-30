@@ -31,6 +31,20 @@ function letters(text: string): number {
   return text.replace(/[^\p{L}]/gu, "").length;
 }
 
+/** The language of a whole utterance of 4+ words, or undefined when it is short or mixed. */
+function solidLanguage(tokens: readonly Token[], from: number, step: 1 | -1): string | undefined {
+  const spoken: Token[] = [];
+  for (let i = from; i >= 0 && i < tokens.length && tokens[i]!.text !== "<end>"; i += step) {
+    if (isOriginal(tokens[i]!)) spoken.push(tokens[i]!);
+  }
+  if (step < 0) spoken.reverse();
+  const langs = new Set(spoken.filter((token) => letters(token.text) > 0).map((token) => token.language ?? ""));
+  const [lang] = langs;
+  if (langs.size !== 1 || !lang) return undefined;
+  const text = stripSpokenFillers(spoken.map((token) => token.text).join(""), [lang]);
+  return text.split(/\s+/u).filter((word) => /\p{L}/u.test(word)).length >= 4 ? lang : undefined;
+}
+
 /**
  * True when a bubble certainly opens at `index` and nothing before it can
  * affect how the later tokens are read.
@@ -52,7 +66,12 @@ function isCleanStart(tokens: readonly Token[], index: number): boolean {
     typeof first.end_ms === "number" &&
     typeof last.end_ms === "number" &&
     first.end_ms - last.end_ms >= SAME_SPEAKER_PAUSE_MS;
-  if (first.speaker === last.speaker && !paused) return false;
+  if (first.speaker === last.speaker && !paused) {
+    // One speaker id for both people: a clear language switch opens the bubble.
+    const now = solidLanguage(tokens, index, 1);
+    const then = solidLanguage(tokens, index - 2, -1);
+    if (!now || !then || now === then) return false;
+  }
 
   let utterance = "";
   for (let i = index; i < tokens.length && tokens[i]!.text !== "<end>"; i++) {

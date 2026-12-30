@@ -9,7 +9,13 @@ export type SonioxXRow = {
   id: string;
   speaker?: string;
   origLang?: string;
-  /** Every spoken language in this bubble. A mixed turn keeps more than one. */
+  /** The language this bubble is spoken in. Borrowed words do not change it. */
+  turnLang?: string;
+  /** Language of an "uh" said inside this bubble, so its translation stays here too. */
+  fillerLang?: string;
+  /** Soniox marked the end of the utterance after the last spoken word. */
+  ended?: boolean;
+  /** Every spoken language in this bubble, borrowed words included. */
   spokenLangs?: string[];
   transLang?: string;
   origFinal: string;
@@ -156,8 +162,9 @@ function effectiveSpokenSpeakers(tokens: Token[]): (string | undefined)[] {
  * A new bubble opens for:
  * - a new speaker (real diarization turn)
  * - the same speaker after a 10s pause
- * The same speaker can mix English and Arabic in one turn. Soniox tags each
- * token with a language, and that language change stays in the same bubble.
+ * - the spoken language switching. Phone and tab audio often gives both people
+ *   one speaker id, so language is the reliable sign that the other one talks.
+ *   A few borrowed words inside a sentence ("WhatsApp") stay in that bubble.
  * https://docs.soniox.com/stt/concepts/speaker-diarization
  * https://docs.soniox.com/stt/concepts/language-identification
  *
@@ -206,6 +213,77 @@ function continuesWord(previous: string, next: string): boolean {
   return bare.length > 0 && bare.length <= 2;
 }
 
+/** Longest borrowed phrase that stays inside the other language's sentence. */
+const BORROWED_MAX_WORDS = 3;
+
+function endsSentence(text: string): boolean {
+  return /[.!?؟。！？…]["”’)]*\s*$/u.test(text);
+}
+
+type LanguageRun = { text: string; words: number; end: number; nextLang?: string; next?: number };
+
+/** The words from `start` on that are spoken in one language without a break. */
+function languageRun(tokens: readonly Token[], start: number, lang: string): LanguageRun {
+  let text = "";
+  let end = start;
+  let nextLang: string | undefined;
+  let next: number | undefined;
+  const speaker = speakerId(tokens[start]!);
+  let lastMs = tokenAudioMs(tokens[start]!);
+  for (let i = start; i < tokens.length; i++) {
+    const token = tokens[i]!;
+    if (token.text === "<end>") break;
+    if (!isSpokenToken(token)) continue;
+    const ms = tokenAudioMs(token);
+    if (ms != null && lastMs != null && ms - lastMs >= SAME_SPEAKER_PAUSE_MS) break;
+    const other = speakerId(token);
+    if (speaker && other && other !== speaker) break;
+    const tokenLang = spokenLang(token);
+    if (tokenLang && tokenLang !== lang && !continuesWord(text, token.text)) {
+      nextLang = tokenLang;
+      next = i;
+      break;
+    }
+    text += token.text;
+    end = i;
+    lastMs = ms ?? lastMs;
+  }
+  const words = stripSpokenFillers(text, [lang]).split(/\s+/u).filter((word) => /\p{L}/u.test(word)).length;
+  return { text, words, end, nextLang, next };
+}
+
+/** Main language of a sentence that starts with a short run: the one with more words. */
+function sentenceLanguage(tokens: readonly Token[], lang: string, first: LanguageRun): string {
+  const words = new Map<string, number>([[lang, first.words]]);
+  let run = first;
+  while (run.next != null && run.nextLang && !endsSentence(run.text)) {
+    const nextLang = run.nextLang;
+    run = languageRun(tokens, run.next, nextLang);
+    words.set(nextLang, (words.get(nextLang) ?? 0) + run.words);
+  }
+  let best = lang;
+  for (const [code, count] of words) if (count > words.get(best)!) best = code;
+  return best;
+}
+
+/** True when the other language really takes over, not a borrowed word or an "uh". */
+function languageTakesOver(
+  run: LanguageRun,
+  before: { lang: string; text: string; ended?: boolean },
+  live: boolean,
+): boolean {
+  if (run.words === 0) return false;
+  if (live && run.words < 2) {
+    // One live word of two look-alike languages (English, Spanish) is still a guess.
+    const latin = /\p{Script=Latin}/u;
+    if (latin.test(run.text) === latin.test(before.text)) return false;
+  }
+  if (run.words > BORROWED_MAX_WORDS) return true;
+  if (!before.ended && !endsSentence(before.text)) return false;
+  // "Medicaid بتاعي وقف": the borrowed word opens the same person's sentence.
+  return !(run.nextLang === before.lang && !/\p{P}\s*$/u.test(run.text));
+}
+
 /**
  * Which original row this translation belongs to.
  *
@@ -239,10 +317,16 @@ function translationTargetIndex(rows: readonly SonioxXRow[], token: Token): numb
   const target = langBase(token.language);
   const lastIndex = rows.length - 1;
   const last = rows[lastIndex];
-  // A mixed bubble keeps only its first language in origLang. The later
-  // language is still in that bubble, so its translation must stay there
-  // instead of jumping back to an older row that spoke the same language.
-  if (last && rowHasOriginal(last) && source && rowHasSpokenLang(last, source)) {
+  if (last && rowHasOriginal(last) && source && (rowHasSpokenLang(last, source) || last.fillerLang === source)) {
+    // The last bubble only borrowed a word of this language. If the bubble really
+    // spoken in it is still waiting for its translation, this is that translation.
+    if (last.turnLang && last.turnLang !== source) {
+      for (let i = lastIndex - 1; i >= 0; i--) {
+        if (rows[i]!.turnLang !== source) continue;
+        if (!rows[i]!.transFinal && !rows[i]!.transPartial) return i;
+        break;
+      }
+    }
     return lastIndex;
   }
   if (last && rowHasOriginal(last) && !last.transFinal && !last.transPartial) {
@@ -807,7 +891,7 @@ export function attachNonFinalRows(finalized: SonioxXRow[], nonFinalTokens: Toke
   // call again on every live word is what made long sessions fall behind.
   const committed = finalized;
   if (nonFinalTokens.length === 0) return committed;
-  let live = rowsFromSonioxTokens(nonFinalTokens, { provisional: true })
+  let live = rowsFromSonioxTokens(nonFinalTokens, { provisional: true, after: finalized[finalized.length - 1] })
     .filter(rowHasVisibleText)
     // The live translation of a removed "um" must not land on someone else's line.
     .filter((row) => rowHasOriginal(row) || !isOnlyTranslatedFiller(row));
@@ -824,7 +908,8 @@ export function attachNonFinalRows(finalized: SonioxXRow[], nonFinalTokens: Toke
   if (out.length === 0) return withStableLiveRowIds(committed, live);
   const last = out[out.length - 1]!;
   const firstLive = live[0]!;
-  if (shouldOpenNewRow(last, firstLive.lastOrigMs)) {
+  const languageSwitched = Boolean(last.turnLang && firstLive.turnLang && last.turnLang !== firstLive.turnLang);
+  if (languageSwitched || shouldOpenNewRow(last, firstLive.lastOrigMs)) {
     return withStableLiveRowIds(committed, [...out, ...live]);
   }
   return withStableLiveRowIds(committed, [...out.slice(0, -1), mergeLiveRow(last, firstLive), ...live.slice(1)]);
@@ -855,13 +940,21 @@ function withStableLiveRowIds(finalized: SonioxXRow[], rows: SonioxXRow[]): Soni
 export function rowsFromSonioxTokens(
   tokens: Token[],
   /** `counter` continues row ids from an earlier part of the same call. */
-  opts?: { provisional?: boolean; counter?: { seq: number } },
+  opts?: {
+    provisional?: boolean;
+    counter?: { seq: number };
+    /** The bubble these live words come after. */
+    after?: SonioxXRow;
+  },
 ): SonioxXRow[] {
   const rows: SonioxXRow[] = [];
   let current: SonioxXRow | null = null;
   const counter = opts?.counter ?? { seq: 0 };
   const speakers = effectiveSpokenSpeakers(tokens);
   const provisional = opts?.provisional === true;
+  /** Words up to this index were already judged as one run. */
+  let runEnd = -1;
+  let runCounts = true;
 
   const openRow = (speaker?: string): SonioxXRow => {
     counter.seq += 1;
@@ -873,7 +966,11 @@ export function rowsFromSonioxTokens(
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i]!;
     if (!token.text) continue;
-    if (token.text === "<end>") continue;
+    if (token.text === "<end>") {
+      const open = current as SonioxXRow | null;
+      if (open && rowHasOriginal(open)) open.ended = true;
+      continue;
+    }
 
     if (!isTranslationToken(token)) {
       const speaker = speakers[i];
@@ -896,12 +993,39 @@ export function rowsFromSonioxTokens(
       const translationOnly = Boolean(current && !rowHasOriginal(current) && rowHasVisibleText(current));
       // Non-final tokens can carry a temporary speaker tag. Splitting them
       // opens a second live bubble for one frame, then the word jumps back.
-      if (!current || (!midWord && speakerChanged && !provisional) || longPause || translationOnly) {
+      const opensRow = !current || (!midWord && speakerChanged && !provisional) || longPause || translationOnly;
+      const before = opensRow ? (rows.length === 0 ? opts?.after : undefined) : current!;
+      const beforeText = before ? rowOrigText(before) : "";
+      let turnLang = before?.turnLang;
+      let languageSwitched = false;
+      if (lang && i > runEnd && !midWord && !(before && continuesWord(beforeText, token.text))) {
+        if (lang === turnLang) {
+          runCounts = true;
+        } else {
+          const run = languageRun(tokens, i, lang);
+          runEnd = run.end;
+          runCounts = run.words > 0;
+          if (turnLang) {
+            languageSwitched = languageTakesOver(run, { lang: turnLang, text: beforeText, ended: before?.ended }, provisional);
+            if (languageSwitched) turnLang = lang;
+          } else if (runCounts) {
+            const maybeBorrowed = run.words <= BORROWED_MAX_WORDS && !/\p{P}\s*$/u.test(run.text);
+            turnLang = maybeBorrowed ? sentenceLanguage(tokens, lang, run) : lang;
+          }
+        }
+      }
+      if (!current || opensRow || languageSwitched) {
         current = openRow(speaker);
       } else if (!current.speaker && speaker) {
         current.speaker = speaker;
       }
-      rememberSpokenLang(current, token);
+      if (turnLang && current.turnLang !== turnLang) {
+        current.turnLang = turnLang;
+        current.origLang = turnLang;
+      }
+      current.ended = false;
+      if (runCounts || i > runEnd) rememberSpokenLang(current, token);
+      else if (lang) current.fillerLang = lang;
       if (!current.origLang && token.language && (lang || !/\p{L}/u.test(token.text))) {
         current.origLang = token.language;
       }

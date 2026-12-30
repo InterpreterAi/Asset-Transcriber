@@ -44,6 +44,13 @@ describe("stripSpokenFillers", () => {
     expect(stripSpokenFillers("همم. هم هنا.", ["ar"])).toBe("هم هنا.");
   });
 
+  it("removes a mid-sentence آه but keeps one that answers", () => {
+    expect(stripSpokenFillers("آه، غيرنا العنوان، ولكن أنا يمكن، آه، سمعت في القانون، آه، من الممكن.", ["ar"])).toBe(
+      "آه، غيرنا العنوان، ولكن أنا يمكن، سمعت في القانون، من الممكن.",
+    );
+    expect(stripSpokenFillers("نعم. آه، صح. آه.", ["ar"])).toBe("نعم. آه، صح. آه.");
+  });
+
   it("handles other languages", () => {
     expect(stripSpokenFillers("Eh, tengo una cita.", ["es"])).toBe("Tengo una cita.");
     expect(stripSpokenFillers("Te duele, ¿eh?", ["es"])).toBe("Te duele, ¿eh?");
