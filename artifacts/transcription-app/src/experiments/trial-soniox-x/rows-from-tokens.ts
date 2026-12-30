@@ -451,6 +451,13 @@ function repeatLoopKey(text: string): string | null {
   return loopKey(text);
 }
 
+/** One key for every spelling of a short reply the loop filters treat as the same. */
+export function shortRepeatKey(text: string): string | null {
+  const ack = ackLoopKey(text);
+  if (ack === "ok" || ack === "hmm") return "ack:ok";
+  return ack ?? repeatLoopKey(text);
+}
+
 function phraseWords(text: string): string[] {
   return text
     .trim()

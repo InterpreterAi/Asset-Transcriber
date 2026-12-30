@@ -21,6 +21,10 @@ import type { SonioxStartContext } from "./stable-dialect-context";
 import type { SonioxXRow } from "./rows-from-tokens";
 import { LiveTranscript } from "./live-transcript";
 import { liveConnectionIsStuck } from "./live-session-health";
+import { StuckSpeech } from "./stuck-speech";
+
+/** A fresh stream uses one key, and a session may take 40 keys an hour. */
+const STUCK_SPEECH_COOLDOWN_MS = 100_000;
 
 interface UseSonioxClientOptions {
   apiKey: string | (() => Promise<string>);
@@ -92,6 +96,9 @@ export default function useSonioxClient({
   /** Audio chunks recorded since that message. */
   const chunksSinceMessageRef = useRef(0);
   const stateSinceRef = useRef(0);
+  const stuckSpeechRef = useRef(new StuckSpeech());
+  const lastStuckRestartRef = useRef(0);
+  const showingRetryRef = useRef(false);
   /** A new stream starts mid-sentence with no leading space. Add one per column. */
   const needsGapRef = useRef({ original: false, translation: false });
   const nonFinalRef = useRef<Token[]>([]);
@@ -158,6 +165,7 @@ export default function useSonioxClient({
   const wipeTokens = useCallback(() => {
     cancelTokenFlush();
     transcriptRef.current = new LiveTranscript();
+    stuckSpeechRef.current.reset();
     needsGapRef.current = { original: false, translation: false };
     nonFinalRef.current = [];
     setFinalRows([]);
@@ -203,7 +211,15 @@ export default function useSonioxClient({
     scheduleTokenFlush();
     // Drop the key from the first Start so the next socket gets a fresh one.
     pendingStartKeyRef.current = null;
-    setError(null);
+    stuckSpeechRef.current.restart();
+    // The first tries are quick and usually work. After that, say so: a call that
+    // looks live but writes nothing is worse than an honest message.
+    showingRetryRef.current = reconnectAttemptRef.current >= 3;
+    setError(
+      showingRetryRef.current
+        ? { status: "websocket_error", message: "Connection problem. Reconnecting, please keep this call open.", errorCode: undefined }
+        : null,
+    );
 
     try {
       if (isActiveState(client.state)) client.cancel();
@@ -310,6 +326,10 @@ export default function useSonioxClient({
         // A control message has no tokens. Clearing the live hypothesis here
         // makes the current word disappear while the speaker is still talking.
         if (!Array.isArray(result.tokens)) return;
+        if (showingRetryRef.current) {
+          showingRetryRef.current = false;
+          setError(null);
+        }
 
         const newFinalTokens: Token[] = [];
         const newNonFinalTokens: Token[] = [];
@@ -337,8 +357,13 @@ export default function useSonioxClient({
         if (newFinalTokens.length > 0) {
           transcriptRef.current.push(newFinalTokens);
         }
-        nonFinalRef.current = newNonFinalTokens;
+        const stuck = stuckSpeechRef.current.push(newFinalTokens, newNonFinalTokens, Date.now());
+        nonFinalRef.current = stuckSpeechRef.current.hidesLive(newNonFinalTokens) ? [] : newNonFinalTokens;
         scheduleTokenFlush();
+        if (stuck && Date.now() - lastStuckRestartRef.current >= STUCK_SPEECH_COOLDOWN_MS) {
+          lastStuckRestartRef.current = Date.now();
+          reopenDroppedSocket();
+        }
       },
     };
     sessionArgsRef.current = startArgs;
