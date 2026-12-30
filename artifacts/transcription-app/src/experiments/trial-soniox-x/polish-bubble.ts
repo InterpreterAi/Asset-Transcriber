@@ -1,10 +1,11 @@
 import type { GlossaryTerm } from "./interpreter-glossary";
+import { phraseSpoken } from "./pin-translation";
 import { calmSonioxXRepeatedText, type SonioxXRow } from "./rows-from-tokens";
 
 /**
- * Silence after a finished sentence before its bubble closes. This is the only
- * number for both things: the better translation shows at this moment, and speech
- * after it opens a new bubble. Speech before it continues the same bubble.
+ * Silence after a finished sentence before its row closes. The better translation
+ * shows at this moment and stays, because later speech goes into a new row. When it
+ * is the same person going on, the page still shows one bubble.
  */
 export const CLOSE_BUBBLE_AFTER_MS = 1500;
 
@@ -32,12 +33,12 @@ export function glossaryForPolishLine(
   original: string,
   pairs: readonly GlossaryTerm[],
 ): GlossaryTerm[] {
-  const hay = original.toLowerCase();
   const out: GlossaryTerm[] = [];
   for (const pair of pairs) {
     const source = pair.source.trim();
     if (source.length < 2) continue;
-    if (!hay.includes(source.toLowerCase())) continue;
+    // Whole words only: "there" is not ER, and "for" is not OR.
+    if (!phraseSpoken(original, source)) continue;
     out.push({ source, target: pair.target });
     if (out.length >= 12) break;
   }

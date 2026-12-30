@@ -87,6 +87,8 @@ export class LiveTranscript {
   private closed: SonioxXRow[] = [];
   private recent: Token[] = [];
   private closedSeq = 0;
+  /** Set when the recent part starts right after a closed row. */
+  private resume: SonioxXRow | undefined;
   private sealAt = SEAL_AT_TOKENS;
   private cached: SonioxXRow[] | null = null;
   /** Finished turns so far. */
@@ -102,8 +104,8 @@ export class LiveTranscript {
   }
 
   /**
-   * Finish the newest bubble for good. Its better translation shows from here on,
-   * and the next words open a new bubble, so the two can never overlap.
+   * Finish the newest row for good. Its better translation shows from here on, and
+   * the next words go into a new row, so the two can never overlap.
    */
   closeLastRow(): void {
     const index = this.recent.length - 1;
@@ -118,6 +120,7 @@ export class LiveTranscript {
     if (this.recent.length >= this.sealAt) this.closeOldRows();
     const recentRows = rowsFromSonioxTokens(dropRepeatedAckFinals(this.recent), {
       counter: { seq: this.closedSeq },
+      resume: this.resume,
     });
     this.cached = this.closed.length > 0 ? this.closed.concat(recentRows) : recentRows;
     return this.cached;
@@ -127,9 +130,11 @@ export class LiveTranscript {
     for (let i = this.recent.length - KEEP_LIVE_TOKENS; i > 0; i--) {
       if (!isCleanStart(this.recent, i)) continue;
       const counter = { seq: this.closedSeq };
-      const old = rowsFromSonioxTokens(dropRepeatedAckFinals(this.recent.slice(0, i)), { counter });
+      const old = rowsFromSonioxTokens(dropRepeatedAckFinals(this.recent.slice(0, i)), { counter, resume: this.resume });
       this.closed = this.closed.concat(old);
       this.closedSeq = counter.seq;
+      const last = this.closed[this.closed.length - 1];
+      this.resume = last?.closed ? last : undefined;
       this.recent = this.recent.slice(i);
       this.sealAt = SEAL_AT_TOKENS;
       return;

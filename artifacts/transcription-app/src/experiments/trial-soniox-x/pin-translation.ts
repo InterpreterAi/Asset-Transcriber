@@ -69,6 +69,16 @@ function phraseIn(text: string, phrase: string): boolean {
   return phrasePattern(p).test(normalizeSurface(text));
 }
 
+/** Short forms that are also everyday words. They count only when written in capitals. */
+const CAPITALS_ONLY = new Set(["ER", "OR", "CAT", "CHIP", "SNAP"]);
+
+/** True when the original really says this glossary phrase. */
+export function phraseSpoken(original: string, source: string): boolean {
+  const s = source.trim();
+  if (CAPITALS_ONLY.has(s)) return new RegExp(`(?<![\\p{L}\\p{M}])${s}(?![\\p{L}\\p{M}])`, "u").test(original);
+  return phraseIn(original, s);
+}
+
 function lettersOnly(s: string): string {
   return normalizeSurface(s)
     .toLowerCase()
@@ -186,7 +196,7 @@ export function applyExactGlossaryPins(
 
   let out = translation;
   for (const { source, target } of ranked) {
-    if (!phraseIn(original, source)) continue;
+    if (!phraseSpoken(original, source)) continue;
 
     out = stripSourceKeepPunct(out, source, target);
     out = dedupeAdjacentPreferred(out, target);

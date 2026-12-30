@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Token } from "@soniox/speech-to-text-web";
 import { LiveTranscript } from "./live-transcript";
-import { CLOSE_BUBBLE_AFTER_MS, shouldCloseBubble, sonioxXPolishKey, withPolish } from "./polish-bubble";
-import { attachNonFinalRows } from "./rows-from-tokens";
+import { CLOSE_BUBBLE_AFTER_MS, glossaryForPolishLine, shouldCloseBubble, sonioxXPolishKey, withPolish } from "./polish-bubble";
+import { attachNonFinalRows, joinContinuedRows } from "./rows-from-tokens";
 
 const END = { text: "<end>", is_final: true, confidence: 1 } as Token;
 function said(text: string, ms: number, opts: { final?: boolean; lang?: string } = {}): Token {
@@ -54,6 +54,50 @@ describe("closing a bubble", () => {
     expect(t.rows().map((r) => r.origFinal.trim())).toEqual(["I have pain in my chest. It started two days ago."]);
   });
 
+  it("shows one bubble for the same person, and a new one for someone else", () => {
+    const t = new LiveTranscript();
+    t.push(first);
+    t.closeLastRow();
+    const polished = { [sonioxXPolishKey(t.rows()[0]!, 0)]: "أشعر بألم في صدري." };
+    const page = (live: Token[]) => joinContinuedRows(withPolish(attachNonFinalRows(t.rows(), live), t.rows().length, polished));
+    const text = (live: Token[]) => page(live).map((r) => `${r.origFinal}${r.origPartial}`.trim());
+    const id = page([])[0]!.id;
+    expect(text([said(" It", 4000, { final: false })])).toEqual(["I have pain in my chest. It"]);
+    t.push(more);
+    expect(text([])).toEqual(["I have pain in my chest. It started two days ago."]);
+    expect(page([])[0]!.transFinal.trim()).toBe("أشعر بألم في صدري. بدأ قبل يومين.");
+    expect(page([])[0]!.id).toBe(id);
+    t.closeLastRow();
+    t.push([{ ...said(" Which side does it hurt?", 8000), speaker: "2" } as Token, END]);
+    expect(text([])).toHaveLength(2);
+    t.closeLastRow();
+    t.push([{ ...said(" Please show me where.", 20_000), speaker: "2" } as Token, END]);
+    expect(text([])).toHaveLength(3);
+    expect(text([said(" هنا في", 22_500, { final: false, lang: "ar" })])).toHaveLength(4);
+  });
+
+  it.each([" Okay.", " Mm-hmm.", " Yes."])("keeps a short%s after the phrase in the same person's bubble", (word) => {
+    const page = (speaker: string, live: boolean) => {
+      const t = new LiveTranscript();
+      t.push(first);
+      t.closeLastRow();
+      const token = { ...said(word, 5000, { final: !live }), speaker } as Token;
+      if (!live) t.push([token, END]);
+      return joinContinuedRows(attachNonFinalRows(t.rows(), live ? [token] : [])).map((r) => `${r.origFinal}${r.origPartial}`.trim());
+    };
+    expect(page("1", true)).toEqual([`I have pain in my chest.${word}`]);
+    expect(page("1", false)).toEqual([`I have pain in my chest.${word}`]);
+    // Someone else answering is a real answer. It is kept, in its own bubble.
+    expect(page("2", false)).toEqual(["I have pain in my chest.", word.trim()]);
+  });
+
+  it("sends only glossary terms that were really said", () => {
+    const pairs = [{ source: "ER", target: "غرفة الطوارئ" }, { source: "OR", target: "غرفة العمليات" }, { source: "IUD", target: "اللولب الرحمي" }];
+    expect(glossaryForPolishLine("Oh, you use it there too?", pairs)).toEqual([]);
+    expect(glossaryForPolishLine("Is it scheduled for today or tomorrow?", pairs)).toEqual([]);
+    expect(glossaryForPolishLine("Go to the ER to have an IUD placed.", pairs).map((p) => p.source)).toEqual(["ER", "IUD"]);
+  });
+
   it("stays closed when repeated copies after it are dropped", () => {
     const t = new LiveTranscript();
     t.push([...first, said(" Okay.", 2500), END, said(" Okay.", 3000), END, said(" Okay.", 3500), END]);
@@ -79,7 +123,9 @@ describe("closing a bubble", () => {
     const rows = long.rows();
     expect(rows).toHaveLength(200);
     expect(new Set(rows.map((r) => r.id)).size).toBe(200);
+    // One person the whole time: older parts being stored must not split the bubble.
+    expect(joinContinuedRows(rows)).toHaveLength(1);
     expect(rows[7]!.origFinal.trim()).toBe("I need 14 more pills for the pain. I need 15 more pills for the pain.");
     expect(rows[7]!.transFinal.trim()).toBe("ترجمة 14. ترجمة 15.");
-  });
+  }, 30_000);
 });

@@ -73,7 +73,7 @@ import {
   sonioxXRowGetsPolish,
   withPolish,
 } from "./polish-bubble";
-import { langDir, attachNonFinalRows, snapshotLinesFromSonioxXRows, stripeClassesForRows, type SonioxXRow } from "./rows-from-tokens";
+import { langDir, attachNonFinalRows, joinContinuedRows, snapshotLinesFromSonioxXRows, stripeClassesForRows, type SonioxXRow } from "./rows-from-tokens";
 import {
   flushAdminSessionTranscriptDownload,
   isAdminTranscriptDownloadOwner,
@@ -969,7 +969,7 @@ export default function TrialSonioxXWorkspace() {
   const polishRequestedRef = useRef(new Set<string>());
   const polishEndCountRef = useRef(0);
   const displayRows = useMemo(
-    () => withPolish(rows, finalRows.length, polishMap),
+    () => joinContinuedRows(withPolish(rows, finalRows.length, polishMap)),
     [finalRows.length, polishMap, rows],
   );
   const rowStripeClasses = useMemo(() => stripeClassesForRows(displayRows), [displayRows]);
