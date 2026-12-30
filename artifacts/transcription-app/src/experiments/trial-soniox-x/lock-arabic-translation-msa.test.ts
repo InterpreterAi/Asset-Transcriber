@@ -28,6 +28,23 @@ describe("lockArabicTranslationToMsa — Gulf/Levantine EN→AR leaks", () => {
     expect(out).not.toMatch(/ما أقدر/);
   });
 
+  it.each([
+    "كان مرتفعًا قليلاً.",
+    "لديّ موعد في يناير.",
+    "لدي ألم في صدري.",
+    "لكنني بحاجة إلى مساعدة.",
+    "نحن في حاجة إلى طبيب.",
+    "جاء مع والده ليلا.",
+    "هذا اتفاق ودي.",
+  ])("leaves correct Arabic alone: %s", (text) => {
+    expect(lockArabicTranslationToMsa(text)).toBe(text);
+  });
+
+  it("still rewrites whole dialect words, with و or ف in front", () => {
+    expect(lockArabicTranslationToMsa("ومش عايز دلوقتي")).toBe("ولا أريد الآن");
+    expect(lockArabicTranslationToMsa("دي حاجة كويس")).toBe("هذه شيء جيد");
+  });
+
   it("does not rewrite لبس into لكن", () => {
     expect(lockArabicTranslationToMsa("هذا لبس جديد.")).toContain("لبس");
   });

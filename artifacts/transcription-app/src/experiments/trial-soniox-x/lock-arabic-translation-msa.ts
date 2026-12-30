@@ -253,12 +253,26 @@ const ARABIC_DIALECT_TO_MSA: readonly [string, string][] = [
   ["عايزك", "أريدك"],
 ];
 
+/**
+ * Whole words only. The old pattern also matched inside correct words: لدي became
+ * لهذه, قليلاً became قلهياً, بحاجة became بشيء. A vowel mark counts as part of the
+ * word. Only و and ف may be attached in front, and not to دي ("ودي" is a word).
+ */
+function wordPattern(from: string): RegExp {
+  const body = escapeRegex(from);
+  if (/^[\s،]/u.test(from)) return new RegExp(`(^|[^\\p{L}])${body}(?![\\p{L}\\p{M}])`, "gu");
+  const attached = from === "دي" ? "()" : "([وف]?)";
+  // "حاجة إلى" is correct Arabic for "a need for".
+  const after = from === "حاجة" ? "(?!\\s+(?:إلى|الى|ل))" : "";
+  return new RegExp(`(?<![\\p{L}\\p{M}])${attached}${body}(?![\\p{L}\\p{M}])${after}`, "gu");
+}
+
 const RULES = [...ARABIC_DIALECT_TO_MSA]
   .sort((a, b) => b[0].length - a[0].length)
   .map(([from, to]) => ({
     from,
     to,
-    re: new RegExp(`(^|[^\\p{L}]|[وفبكل])${escapeRegex(from)}(?![\\p{L}])`, "gu"),
+    re: wordPattern(from),
   }));
 
 const AR_SCRIPT = /[\u0600-\u06FF]/;
