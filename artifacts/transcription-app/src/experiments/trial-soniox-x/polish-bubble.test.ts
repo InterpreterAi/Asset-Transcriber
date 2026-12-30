@@ -102,11 +102,21 @@ describe("closing a bubble", () => {
     const yes = line(" نعم.", "2", 4500);
     const goesOn = line(" لأن بس ما عملت أي جهد.", "1", 7000);
 
-    it("stays in the bubble, and the story goes on there", () => {
-      expect(page([...story, ...yes])).toEqual(["وقال لي الدكتور ما في داعي. نعم."]);
+    it("is never written when the story goes on", () => {
+      expect(page([...story, ...yes])).toEqual(["وقال لي الدكتور ما في داعي."]);
       const live = { ...said(" لأن بس", 6000, { final: false, lang: "ar" }), speaker: "1" } as Token;
-      expect(page([...story, ...yes], [live])).toEqual(["وقال لي الدكتور ما في داعي. نعم. لأن بس"]);
-      expect(page([...story, ...yes, ...goesOn])).toEqual(["وقال لي الدكتور ما في داعي. نعم. لأن بس ما عملت أي جهد."]);
+      expect(page([...story, ...yes], [live])).toEqual(["وقال لي الدكتور ما في داعي. لأن بس"]);
+      expect(page([...story, ...yes, ...goesOn])).toEqual(["وقال لي الدكتور ما في داعي. لأن بس ما عملت أي جهد."]);
+    });
+
+    it("is written as a reply when anyone else speaks next", () => {
+      expect(page([...story, ...yes, ...line(" Okay, let me check that.", "3", 7000, "en")])[0]).toBe("وقال لي الدكتور ما في داعي. نعم.");
+    });
+
+    it("does not flash while it is live, and a real sentence that starts with it shows", () => {
+      const live = (text: string) => ({ ...said(text, 4500, { final: false, lang: "ar" }), speaker: "1" }) as Token;
+      expect(page(story, [live(" نعم")])).toEqual(["وقال لي الدكتور ما في داعي."]);
+      expect(page(story, [live(" نعم، عندي طبيب")])).toEqual(["وقال لي الدكتور ما في داعي. نعم، عندي طبيب"]);
     });
 
     it("keeps real answers in their own bubble", () => {

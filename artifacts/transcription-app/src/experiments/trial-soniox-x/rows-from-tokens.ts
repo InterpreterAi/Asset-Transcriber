@@ -1,5 +1,6 @@
 import type { Token } from "@soniox/speech-to-text-web";
 import { applyFaithfulMeaningFixes } from "./meaning-locks";
+import { isArabicStatement, isLoneArabicYes, withoutStrayYes } from "./stray-yes";
 import { hasWords, stripSpokenFillers, stripTranslatedFillers } from "./strip-fillers";
 
 /** Same speaker, 10s audio gap → new bubble. */
@@ -936,44 +937,72 @@ function pausedBetween(a: SonioxXRow, b: SonioxXRow): boolean {
   return a.lastOrigMs != null && b.firstOrigMs != null && b.firstOrigMs - a.lastOrigMs >= SAME_SPEAKER_PAUSE_MS;
 }
 
+function joinRows(base: SonioxXRow, row: SonioxXRow): SonioxXRow {
+  const orig = rowOrigText(base);
+  const trans = rowTransText(base);
+  return {
+    ...base,
+    origFinal: orig + joinText(orig, row.origFinal),
+    origPartial: row.origFinal ? row.origPartial : joinText(orig, row.origPartial),
+    transFinal: trans + joinText(trans, row.transFinal),
+    transPartial: row.transFinal ? row.transPartial : joinText(trans, row.transPartial),
+    speaker: base.speaker || row.speaker,
+    origLang: base.origLang || row.origLang,
+    transLang: base.transLang || row.transLang,
+    spokenLangs: [...new Set([...(base.spokenLangs ?? []), ...(row.spokenLangs ?? [])])],
+    lastOrigMs: row.lastOrigMs ?? base.lastOrigMs,
+    ended: row.ended,
+    closed: row.closed,
+  };
+}
+
+function rowWithoutStrayYes(row: SonioxXRow): SonioxXRow {
+  const before = { orig: rowOrigText(row), trans: rowTransText(row) };
+  const after = withoutStrayYes(before);
+  if (after.orig === before.orig) return row;
+  const split = (final: string, all: string): [string, string] =>
+    all.startsWith(final) ? [final, all.slice(final.length)] : [all, ""];
+  const [origFinal, origPartial] = split(row.origFinal, after.orig);
+  const [transFinal, transPartial] = split(row.transFinal, after.trans);
+  return { ...row, origFinal, origPartial, transFinal, transPartial };
+}
+
 /**
  * One bubble on the page for one person who keeps talking. Each part keeps its own
  * finished translation, so new words never undo the better text above them. A short
  * "yes" from someone else in the middle does not cut the story in two.
+ *
+ * A lone "نعم." after an Arabic statement is often not real (see `stray-yes.ts`).
+ * Under another speaker id it waits, so it never flashes: if the story goes on it is
+ * left out, and if anyone else speaks next it was a reply and is written.
  */
 export function joinContinuedRows(rows: readonly SonioxXRow[]): SonioxXRow[] {
   const out: SonioxXRow[] = [];
+  let base: SonioxXRow | undefined;
+  let waiting: SonioxXRow[] = [];
   let lastId: string | undefined;
   let afterNod = false;
   for (const row of rows) {
-    const base = out[out.length - 1];
     const carriesOn = Boolean(row.continues) && row.continues === lastId;
     const nod = Boolean(base) && !carriesOn && isNodDuring(base!, row);
     const resumes =
       Boolean(base) && afterNod && (!row.speaker || row.speaker === base!.speaker) && sameLanguage(base!, row) && !pausedBetween(base!, row);
     afterNod = nod;
-    if (!base || !(carriesOn || nod || resumes)) {
-      out.push(row);
-    } else {
-      const orig = rowOrigText(base);
-      const trans = rowTransText(base);
-      out[out.length - 1] = {
-        ...base,
-        origFinal: orig + joinText(orig, row.origFinal),
-        origPartial: row.origFinal ? row.origPartial : joinText(orig, row.origPartial),
-        transFinal: trans + joinText(trans, row.transFinal),
-        transPartial: row.transFinal ? row.transPartial : joinText(trans, row.transPartial),
-        speaker: base.speaker || row.speaker,
-        origLang: base.origLang || row.origLang,
-        transLang: base.transLang || row.transLang,
-        spokenLangs: [...new Set([...(base.spokenLangs ?? []), ...(row.spokenLangs ?? [])])],
-        lastOrigMs: row.lastOrigMs ?? base.lastOrigMs,
-        ended: row.ended,
-        closed: row.closed,
-      };
-    }
     lastId = row.id;
+    if (base && nod && isLoneArabicYes(rowOrigText(row)) && isArabicStatement(rowOrigText(base))) {
+      waiting.push(row);
+      continue;
+    }
+    if (base && (carriesOn || nod || resumes)) {
+      waiting = [];
+      base = joinRows(base, row);
+      continue;
+    }
+    if (base) out.push(waiting.reduce(joinRows, rowWithoutStrayYes(base)));
+    waiting = [];
+    base = row;
   }
+  if (base) out.push(rowWithoutStrayYes(base));
   return out;
 }
 
